@@ -387,6 +387,8 @@ async fn run_inner(
 
     let default_settings = routes::system::ServerSettings {
         cache_root: cache_dir.to_string_lossy().to_string(),
+        // New installations go on downloading what was left halfway at 1 MB/s; 0 stops on leaving.
+        bt_download_speed_soft_limit: 1_048_576.0,
         ..routes::system::ServerSettings::default()
     };
 
