@@ -19,7 +19,7 @@ cmake \
   -S "${build_root}/libtorrent-rasterbar-${libtorrent_version}" \
   -B "${build_root}/build" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr/local \
+  -DCMAKE_INSTALL_PREFIX="${LIBTORRENT_PREFIX:-/usr/local}" \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DBUILD_SHARED_LIBS=OFF \
   -Ddeprecated-functions=OFF \
@@ -35,4 +35,4 @@ else
   cmake --install "${build_root}/build"
 fi
 
-test "$(PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --modversion libtorrent-rasterbar)" = "${libtorrent_version}"
+test "$(PKG_CONFIG_PATH="${LIBTORRENT_PREFIX:-/usr/local}/lib/pkgconfig" pkg-config --modversion libtorrent-rasterbar)" = "${libtorrent_version}"

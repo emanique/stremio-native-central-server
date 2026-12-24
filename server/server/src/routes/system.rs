@@ -835,55 +835,6 @@ async fn encoder_works(name: &str, encoder: &str) -> bool {
     matches!(tokio::time::timeout(std::time::Duration::from_secs(15), run).await, Ok(Ok(s)) if s.success())
 }
 
-async fn verify_h264_encoder(encoder: &str) -> bool {
-    let mut cmd = tokio::process::Command::new("ffmpeg");
-    cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        "testsrc2=size=64x64:rate=1:duration=1",
-        "-frames:v",
-        "1",
-        "-an",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:v",
-        encoder,
-        "-f",
-        "null",
-        "-",
-    ]);
-
-    let output = match tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await {
-        Ok(Ok(output)) => output,
-        Ok(Err(err)) => {
-            tracing::debug!(encoder, error = %err, "hardware encoder verification failed to spawn");
-            return false;
-        }
-        Err(_) => {
-            tracing::debug!(encoder, "hardware encoder verification timed out");
-            return false;
-        }
-    };
-
-    if output.status.success() {
-        tracing::info!(encoder, "hardware encoder verified");
-        true
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        tracing::debug!(
-            encoder,
-            status = ?output.status.code(),
-            stderr = %stderr.trim(),
-            "hardware encoder listed by FFmpeg but failed verification"
-        );
-        false
-    }
-}
-
 pub async fn get_https(
     State(state): State<AppState>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,

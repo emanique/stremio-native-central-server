@@ -4,6 +4,9 @@ name: Packages
 on:
   push:
     tags: ['v*']
+    # Builds without publishing, and keeps what was compiled for the next builds: a tag
+    # can only reuse what was kept by the main branch.
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +19,19 @@ jobs:
     steps:
       - run: apt-get update -qq && apt-get install -y -qq git ca-certificates
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/linux/libtorrent
+            build/linux/cargo/registry
+            build/linux/cargo/bin/wasm-pack
+            build/linux/target
+            build/linux/core
+            build/linux/whisper.cpp
+            build/linux/whisper-build
+            build/linux/vk
+          key: linux-${{ hashFiles('server/Cargo.lock', 'core/Cargo.lock', 'packaging/versions.env', 'packaging/linux/*.sh') }}
+          restore-keys: linux-
       - run: bash packaging/linux/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -40,6 +56,14 @@ jobs:
         with:
           name: linux
           path: dist
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\vcpkg\archives
+            D:\w\cargo\registry
+            D:\w\target
+          key: windows-${{ hashFiles('server/Cargo.lock', 'server/vcpkg.json', 'server/triplets/**', 'server/vcpkg-overlays/**', 'packaging/versions.env') }}
+          restore-keys: windows-
       # A short folder: some C sources go past the 260 characters of Windows paths under the default one.
       - run: packaging/windows/build.ps1 -Work D:\w
         shell: pwsh

@@ -34,9 +34,9 @@ fi
 command -v pnpm >/dev/null || npm install --global --silent "pnpm@$PNPM_VERSION"
 
 step "libtorrent"
-pkg-config --exists libtorrent-rasterbar 2>/dev/null || PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --exists libtorrent-rasterbar 2>/dev/null \
-  || bash packaging/linux/install-libtorrent.sh
-export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
+# Inside the work folder, so that it can be kept from one build to the next.
+export LIBTORRENT_PREFIX=$WORK/libtorrent PKG_CONFIG_PATH=$WORK/libtorrent/lib/pkgconfig
+pkg-config --exact-version=2.1.1 libtorrent-rasterbar || bash packaging/linux/install-libtorrent.sh
 
 step "Server"
 (cd server && CARGO_TARGET_DIR=$WORK/target cargo build --release --locked -p server --bin server)
@@ -56,7 +56,9 @@ step "Web player"
 (cd web && pnpm install --frozen-lockfile && COMMIT_HASH="v$VERSION" pnpm run build)
 
 step "whisper.cpp (Vulkan on any GPU, every kind of processor)"
-if [ ! -d "$WORK/whisper.cpp" ]; then
+# A kept copy of another version is thrown away.
+if [ "$(git -C "$WORK/whisper.cpp" rev-parse HEAD 2>/dev/null)" != "$WHISPER_COMMIT" ]; then
+  rm -rf "$WORK/whisper.cpp" "$WORK/whisper-build"
   git init -q "$WORK/whisper.cpp"
   git -C "$WORK/whisper.cpp" fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp "$WHISPER_COMMIT"
   git -C "$WORK/whisper.cpp" checkout -q FETCH_HEAD
