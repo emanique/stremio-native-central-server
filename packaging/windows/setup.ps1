@@ -10,6 +10,8 @@ $url = 'http://127.0.0.1:11470'
 $repo = 'emanique/stremio-native-central-server'
 
 function Stop-Server {
+  # Disabled first, or the repeating trigger starts it again while files are being replaced.
+  Disable-ScheduledTask $task -ErrorAction SilentlyContinue | Out-Null
   Stop-ScheduledTask $task -ErrorAction SilentlyContinue
   # Only what was started from this folder: another Stremio on this computer is left alone.
   Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$app\") } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -71,7 +73,10 @@ function Install-Server {
   if ($busy) { throw "port $($busy.LocalPort) is already used by $((Get-Process -Id $busy.OwningProcess).Name)" }
   $action = New-ScheduledTaskAction -Execute "$app\server.exe" -Argument "--no-tray --auto-https --data-dir `"$data`"" -WorkingDirectory $app
   $always = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -Priority 5
-  Register-ScheduledTask $task -Force -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $always `
+  # Task Scheduler does not restart a program that crashed. A trigger every minute does,
+  # and is ignored while the server is running (MultipleInstances IgnoreNew).
+  $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask $task -Force -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup), $every -Settings $always `
     -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount) | Out-Null
   Get-NetFirewallRule -Group $task -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   foreach ($protocol in 'TCP', 'UDP') {

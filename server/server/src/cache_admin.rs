@@ -1144,7 +1144,9 @@ async fn handle_system(State(state): State<AppState>) -> Json<Value> {
             std::sync::Mutex::new(SysProbe {
                 sys,
                 disks: sysinfo::Disks::new_with_refreshed_list(),
-                comps: sysinfo::Components::new_with_refreshed_list(),
+                // Not read on Windows: sysinfo keeps a WMI connection that belongs to the
+                // thread that opened it, and using it after that thread ends crashes the process.
+                comps: if cfg!(windows) { sysinfo::Components::new() } else { sysinfo::Components::new_with_refreshed_list() },
                 last: Instant::now(),
             })
         });
@@ -1155,7 +1157,9 @@ async fn handle_system(State(state): State<AppState>) -> Json<Value> {
         p.sys.refresh_cpu_usage();
         p.sys.refresh_memory();
         p.disks.refresh(false);
-        p.comps.refresh(false);
+        if !cfg!(windows) {
+            p.comps.refresh(false);
+        }
         let secs = p.last.elapsed().as_secs_f64().max(0.5);
         p.last = Instant::now();
         let disk = p
