@@ -1,0 +1,27 @@
+[Unit]
+Description=Stremio central server with web player (http 11470, https 12470)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stremio-central
+Group=stremio-central
+StateDirectory=stremio-central-server
+WorkingDirectory=/opt/stremio-central-server
+Environment=HOME=/var/lib/stremio-central-server
+Environment=XDG_CONFIG_HOME=/var/lib/stremio-central-server/config
+Environment=XDG_CACHE_HOME=/var/lib/stremio-central-server/cache
+Environment=PATH=/opt/stremio-central-server/tools/ffmpeg:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=STREMIO_AUTO_HTTPS=1
+# Machine-specific choices, all optional (STREMIO_VAAPI_DEVICE, CENTRAL_THREADS, STREMIO_CACHE_ROOT...).
+EnvironmentFile=-/etc/default/stremio-central-server
+ExecStart=/opt/stremio-central-server/server --no-tray
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

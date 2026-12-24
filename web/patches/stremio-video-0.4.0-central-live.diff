@@ -1,0 +1,72 @@
+--- a/src/withHTMLSubtitles/withHTMLSubtitles.js
++++ b/src/withHTMLSubtitles/withHTMLSubtitles.js
+@@ -624,8 +624,61 @@
+                 critical: false
+             }));
+         }
++        // Central Subtitle "ao vivo": the server makes these subtitles while the film plays,
++        // so they are asked for again every few seconds with the current position (t).
++        var liveSubtitlesTimer = null;
++        function isLiveSubtitlesTrack(track) {
++            return !!track && typeof track.url === 'string' && decodeURIComponent(track.url).indexOf('/central-live/') !== -1;
++        }
++        function liveSubtitlesURL(rawURL) {
++            var seconds = Math.max(0, (getCurrentTime() || 0) / 1000).toFixed(1);
++            try {
++                var u = new URL(rawURL);
++                var from = u.searchParams.get('from');
++                if (from) {
++                    var f = new URL(from);
++                    f.searchParams.set('t', seconds);
++                    u.searchParams.set('from', f.toString());
++                } else {
++                    u.searchParams.set('t', seconds);
++                }
++                u.searchParams.set('_', String(Date.now()));
++                return u.toString();
++            } catch (e) {
++                return rawURL;
++            }
++        }
++        function scheduleLiveSubtitles(track, requestId) {
++            clearTimeout(liveSubtitlesTimer);
++            liveSubtitlesTimer = null;
++            if (!isLiveSubtitlesTrack(track)) return;
++            liveSubtitlesTimer = setTimeout(function() {
++                if (destroyed || requestId !== selectionRequestId || selectedTrackId !== track.id) return;
++                fetch(liveSubtitlesURL(track.url))
++                    .then(function(resp) {
++                        if (!resp.ok) throw new Error(resp.status + ' (' + resp.statusText + ')');
++                        return resp.arrayBuffer();
++                    })
++                    .then(function(buffer) {
++                        return subtitlesParser.parse(subtitlesConverter.convert(decodeSubtitles(buffer, track.lang), null));
++                    })
++                    .then(function(result) {
++                        if (destroyed || requestId !== selectionRequestId || selectedTrackId !== track.id) return;
++                        cuesByTime = result;
++                        lastTimeIndex = null;
++                        forceRender = true;
++                    })
++                    .catch(function() {})
++                    .then(function() {
++                        scheduleLiveSubtitles(track, requestId);
++                    });
++            }, 4000);
++        }
+         function getSubtitlesData(track, isFallback) {
+             var url = isFallback ? track.fallbackUrl : track.url;
++            if (typeof url === 'string' && isLiveSubtitlesTrack(track)) {
++                url = liveSubtitlesURL(url);
++            }
+ 
+             if (!isFallback && typeof track.content === 'string') {
+                 return Promise.resolve(track.content);
+@@ -673,6 +726,7 @@
+                     cuesByTime = result;
+                     startRenderLoop();
+                     setPreview();
++                    scheduleLiveSubtitles(track, currentRequestId);
+                     if (isVideoOutsidePage() && nativeTextTrack === null) {
+                         onVideoLeavePage();
+                     }

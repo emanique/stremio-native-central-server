@@ -1,0 +1,79 @@
+ [package]
+name = "stremio-core-web"
+version = "0.71.2"
+authors.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = ["std", "wasm"]
+
+std = []
+# enable wasm bindings exports, enabled by default (stremio-core-web crate after all)
+wasm = ["env", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:gloo-utils", "dep:tracing-wasm", "dep:console_error_panic_hook", "dep:js-sys", "dep:web-sys", "getrandom?/js"]
+# Enable's the wasm Env. impl
+# (this means that `wasm` feature is a superset of this one)
+env = ["dep:http", "dep:hex", "dep:getrandom", "dep:serde_path_to_error"]
+
+# enable TRACE level of logging in the crate using `tracing`.
+log-trace = []
+
+[dependencies]
+stremio-core = { version = "0.1", features = ["derive", "analytics"], path = "../" }
+
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+futures.workspace = true
+
+# used for Env impl
+http = { workspace = true, optional = true }
+url.workspace = true
+
+chrono.workspace = true
+semver.workspace = true
+# used for Env impl
+hex = { workspace = true, optional = true }
+either.workspace = true
+itertools.workspace = true
+
+# WASM
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+gloo-utils = { version = "0.3", features = ["serde"], optional = true }
+
+once_cell.workspace = true
+
+# panic hook for wasm
+console_error_panic_hook = { version = "0.1.*", optional = true }
+
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", features = [
+    "WorkerGlobalScope",
+    "WorkerNavigator",
+    "Request",
+    "RequestInit",
+    "Response",
+    "console",
+], optional = true }
+# for env. impl
+getrandom = { version = "0.2", optional = true }
+# for env. impl
+serde_path_to_error = { workspace = true, optional = true }
+
+# Tracing
+tracing.workspace = true
+tracing-wasm = { version = "0.2", optional = true }
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3.0"
+
+[lints]
+workspace = true
+
+[package.metadata.wasm-pack.profile.release]
+# iOS 12 Safari - unsupported, flag is insufficient for this version to work and out-of-scope for now
+# iOS 14 Safari - unsupported, we need to use `--signext-lowering`
+# iOS 15 Safari - supported without this flag, current version is tested and works
+wasm-opt = ["--signext-lowering"]

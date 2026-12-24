@@ -1,0 +1,28 @@
+[package]
+name = "stremio-watched-bitfield"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+default = ["serde"]
+
+serde = ["dep:serde"]
+
+[dependencies]
+base64 = "0.13.0"
+flate2.workspace = true
+# (de)serialization of WatchedBitField
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

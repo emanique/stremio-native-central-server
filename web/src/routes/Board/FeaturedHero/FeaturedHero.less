@@ -1,0 +1,166 @@
+// Copyright (C) 2017-2026 Smart code 203358507
+
+@import (reference) '~stremio/common/screen-sizes.less';
+
+// Sizes and colours of FeaturedHero.kt in the Android app. The height grows with
+// the window, so the wide artwork is not reduced to a thin strip on a computer.
+@scrim: rgb(5, 5, 21);
+
+.featured-hero {
+    position: relative;
+    flex: none;
+    height: ~"clamp(230px, calc(var(--dynamic-viewport-height) * 0.42), 460px)";
+    border-radius: 26px;
+    background-color: var(--overlay-color);
+    overflow: hidden;
+    touch-action: pan-y pinch-zoom;
+
+    .track {
+        display: flex;
+        height: 100%;
+        overflow: visible;
+        transition: transform 0.45s ease;
+    }
+
+    .slide {
+        position: relative;
+        flex: none;
+        width: 100%;
+        height: 100%;
+
+        &:focus {
+            outline-offset: calc(-1 * var(--focus-outline-size));
+        }
+
+        .image {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center;
+        }
+
+        .scrim {
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            background:
+                linear-gradient(180deg, transparent 68%, var(--background-color-primary) 100%),
+                linear-gradient(90deg, fade(@scrim, 93%) 0%, fade(@scrim, 53%) 52%, fade(@scrim, 13%) 100%);
+        }
+
+        .content {
+            position: absolute;
+            left: 18px;
+            right: 18px;
+            bottom: 18px;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 10px;
+        }
+
+        .pill {
+            flex: none;
+            padding: 7px 12px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+            color: white;
+            background-color: rgba(255, 255, 255, 0.24);
+        }
+
+        .title {
+            flex: none;
+            max-width: 100%;
+            font-size: 28px;
+            line-height: 32px;
+            font-weight: 800;
+            color: white;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+        }
+
+        .facts {
+            flex: none;
+            min-height: 17px;
+            font-size: 13px;
+            line-height: 17px;
+            font-weight: 600;
+            white-space: pre;
+            color: #e7e1ff;
+        }
+    }
+
+    .dots {
+        position: absolute;
+        left: 50%;
+        bottom: 6px;
+        transform: translateX(-50%);
+        display: flex;
+
+        .dot {
+            flex: none;
+            display: flex;
+            align-items: center;
+            padding: 8px 3px;
+
+            &::after {
+                content: '';
+                width: 6px;
+                height: 6px;
+                border-radius: 6px;
+                background-color: white;
+                opacity: 0.4;
+                transition: width 0.2s ease, opacity 0.2s ease;
+            }
+
+            &.on::after {
+                width: 12px;
+                opacity: 1;
+            }
+        }
+    }
+}
+
+@media only screen and (min-width: @minimum) {
+    .featured-hero {
+        .slide {
+            .content {
+                left: 32px;
+                right: 32px;
+                bottom: 32px;
+                gap: 14px;
+            }
+
+            .pill {
+                font-size: 14px;
+                padding: 9px 16px;
+            }
+
+            .title {
+                font-size: 44px;
+                line-height: 50px;
+            }
+
+            .facts {
+                min-height: 22px;
+                font-size: 17px;
+                line-height: 22px;
+            }
+        }
+
+        .dots {
+            bottom: 10px;
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .featured-hero .track {
+        transition: none;
+    }
+}
