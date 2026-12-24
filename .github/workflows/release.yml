@@ -40,7 +40,8 @@ jobs:
         with:
           name: linux
           path: dist
-      - run: packaging/windows/build.ps1
+      # A short folder: some C sources go past the 260 characters of Windows paths under the default one.
+      - run: packaging/windows/build.ps1 -Work D:\w
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
