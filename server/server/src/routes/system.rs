@@ -848,91 +848,18 @@ pub async fn get_https(
         None => return (StatusCode::BAD_REQUEST, "Missing authKey").into_response(),
     };
 
-    let client = reqwest::Client::new();
-    let api_url = "https://api.strem.io/api/certificateGet";
-
-    let payload = json!({
-        "authKey": auth_key,
-        "ipAddress": ip_address
-    });
-
-    let resp = match client.post(api_url).json(&payload).send().await {
-        Ok(r) => r,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("API error: {}", e),
-            )
-                .into_response();
+    match crate::https::fetch_certificate(&state.config_dir, ip_address, Some(auth_key)).await {
+        Ok(domain) => Json(json!({
+            "ipAddress": ip_address,
+            "domain": domain,
+            "port": crate::DEFAULT_HTTPS_PORT
+        }))
+        .into_response(),
+        Err(error) => {
+            tracing::warn!(%error, "HTTPS certificate request failed");
+            (StatusCode::INTERNAL_SERVER_ERROR, error).into_response()
         }
-    };
-
-    let json: serde_json::Value = match resp.json().await {
-        Ok(j) => j,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("JSON error: {}", e),
-            )
-                .into_response();
-        }
-    };
-
-    // Parity with http_client_804.js: parse certificate response
-    let result = &json["result"];
-    if result.is_null() {
-        return (StatusCode::NOT_FOUND, "No certificate found in response").into_response();
     }
-
-    let cert_data_str = match result["certificate"].as_str() {
-        Some(s) => s,
-        None => return (StatusCode::NOT_FOUND, "Certificate field missing").into_response(),
-    };
-
-    let cert_data: serde_json::Value = match serde_json::from_str(cert_data_str) {
-        Ok(v) => v,
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to parse inner certificate JSON",
-            )
-                .into_response();
-        }
-    };
-
-    // Save to disk for main.rs HTTPS listener
-    if let (Some(cert), Some(key)) = (
-        cert_data["certificate"].as_str(),
-        cert_data["privateKey"].as_str(),
-    ) {
-        let cert_path = state.config_dir.join("https-cert.pem");
-        let key_path = state.config_dir.join("https-key.pem");
-
-        if let Err(e) = tokio::fs::write(&cert_path, cert).await {
-            tracing::error!("Failed to write https-cert.pem: {}", e);
-        }
-        if let Err(e) = tokio::fs::write(&key_path, key).await {
-            tracing::error!("Failed to write https-key.pem: {}", e);
-        }
-        tracing::info!("Saved HTTPS certificates to {:?}", state.config_dir);
-    }
-
-    let domain = format!(
-        "{}-{}",
-        ip_address.replace(".", "-"),
-        cert_data["commonName"]
-            .as_str()
-            .unwrap_or("")
-            .replace("*", "")
-    );
-
-    // We should save this to disk, but for the API response:
-    Json(json!({
-        "ipAddress": ip_address,
-        "domain": domain,
-        "port": state.http_addr.port()
-    }))
-    .into_response()
 }
 
 pub async fn get_samples(

@@ -106,6 +106,9 @@ $failed = $false
     # Without the models everything else works, so a failed download is not a failed installation.
     if ($Subtitles) { try { Install-Models } catch { "Subtitles: $_" } }
     Install-Server
+    $address = "$data\config\stremio-server\https-address.txt"
+    for ($n = 0; $n -lt 20 -and -not (Test-Path $address); $n++) { Start-Sleep 1 }
+    if (Test-Path $address) { "HTTPS: $(Get-Content $address)" } else { 'HTTPS: waiting for the certificate, it turns on by itself' }
     'Ready'
   } catch { "FAILED: $_"; $script:failed = $true }
 } *>&1 | Out-File -Encoding utf8 $log

@@ -522,7 +522,12 @@ async fn get_segment_inner(
     };
 
     // Probe available hardware accelerators (cached in practice via the system endpoint)
-    let available_hwaccels = crate::routes::system::probe_hwaccel().await;
+    // The probe only lists encoders that really encoded a test, so automatic mode may use them.
+    let available_hwaccels: Vec<String> = crate::routes::system::probe_hwaccel()
+        .await
+        .into_iter()
+        .map(|name| format!("{name}:verified"))
+        .collect();
     let mut config = enginefs::hls::TranscodeConfig::with_hwaccel(
         &available_hwaccels,
         transcode_profile.as_deref(),

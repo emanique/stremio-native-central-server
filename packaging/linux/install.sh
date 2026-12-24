@@ -201,7 +201,13 @@ main() {
   local ip
   ip=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
   say "Ready: open http://${ip:-127.0.0.1}:11470 on any device of this network"
-  echo "HTTPS (needed by TVs) turns itself on the first time someone signs in to the web player there."
+  local address=$(dirname "$(find /var/lib/stremio-central-server -name settings.json 2>/dev/null | head -1)")/https-address.txt
+  for _ in $(seq 20); do [ -s "$address" ] && break; sleep 1; done
+  if [ -s "$address" ]; then
+    echo "HTTPS (needed by TVs and other devices): $(cat "$address")"
+  else
+    echo "HTTPS is not ready yet: the server keeps asking for the certificate and turns it on by itself."
+  fi
   if [ $REBOOT = 1 ]; then echo "Restart this computer once, for the NVIDIA driver to start working."; fi
 }
 main
