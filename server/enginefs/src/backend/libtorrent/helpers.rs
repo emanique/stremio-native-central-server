@@ -140,18 +140,27 @@ pub(super) fn default_stats(info_hash: &str) -> EngineStats {
     }
 }
 
+/// The tracker that answered, once there is one. The players read `url` as an address, and with an
+/// empty one they reject all the statistics.
+fn tracker_source(url: &str, peers: u64) -> Vec<Source> {
+    if url.is_empty() {
+        return vec![];
+    }
+    vec![Source {
+        last_started: String::new(),
+        num_found: peers,
+        num_found_uniq: peers,
+        num_requests: 0,
+        url: url.to_string(),
+    }]
+}
+
 pub(super) fn make_engine_stats(status: &TorrentStatus) -> EngineStats {
     EngineStats {
         name: status.name.to_string(),
         info_hash: status.info_hash.to_string(),
         files: vec![], // Would need to query files separately
-        sources: vec![Source {
-            last_started: String::new(),
-            num_found: status.num_peers as u64,
-            num_found_uniq: status.num_peers as u64,
-            num_requests: 0,
-            url: status.current_tracker.to_string(),
-        }],
+        sources: tracker_source(&status.current_tracker, status.num_peers as u64),
         opts: StatsOptions {
             connections: Some(status.num_peers as u64),
             dht: true,
@@ -198,5 +207,17 @@ pub(super) fn make_engine_stats(status: &TorrentStatus) -> EngineStats {
         swarm_size: (status.num_complete + status.num_incomplete) as u64,
         is_finished: status.is_finished,
         has_metadata: status.has_metadata,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_always_has_an_address() {
+        assert!(tracker_source("", 7).is_empty());
+        let sources = tracker_source("udp://tracker.example:1337/announce", 7);
+        assert_eq!((sources.len(), sources[0].num_found), (1, 7));
     }
 }
