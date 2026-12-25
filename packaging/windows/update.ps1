@@ -60,6 +60,10 @@ try {
   if ($auto -and -not (Invoke-RestMethod 'http://127.0.0.1:11470/settings' -TimeoutSec 20).values.autoUpdateEnabled) {
     Remove-Item -Recurse -Force $dir, $status -ErrorAction SilentlyContinue; exit 0
   }
+  # Someone may have installed it by hand while this was waiting or downloading.
+  if ([version]$latest -le [version](Get-Content "$app\VERSION").Trim()) {
+    Remove-Item -Recurse -Force $dir, $status -ErrorAction SilentlyContinue; exit 0
+  }
   # The same folder and choices as the first time (subtitles, drivers).
   $done = Start-Process "$dir\$name" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
   if ($done.ExitCode) { throw "the installer ended with $($done.ExitCode)" }

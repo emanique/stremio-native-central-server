@@ -123,6 +123,8 @@ install_files() {
   mkdir -p $APP
   # The Python environment and the models (over 800 MB) stay from one version to the next.
   rm -rf $APP/web $APP/licenses $APP/subtitles/whisper/bin
+  # The updater may be the one running this: it must keep reading its own file, not the new one.
+  rm -f $APP/update.sh
   cp -r "$PKG/." $APP/
   chown -R root:root $APP
   if ldd $APP/server | grep 'not found'; then die "libraries missing on this system"; fi

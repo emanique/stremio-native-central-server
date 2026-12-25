@@ -23,6 +23,10 @@ main() {
   state waiting
   wait_quiet $quiet || { state "failed: the server was still in use"; return 0; }
 
+  # Someone may have installed it by hand while this was waiting.
+  current=$(cat $app/VERSION)
+  if [ "$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)" = "$current" ]; then rm -f $out/status; return 0; fi
+
   state installing
   tmp=$(mktemp -d)
   name=stremio-central-server-$latest-linux-x86_64
@@ -61,4 +65,5 @@ idle() {
   python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(1 if d.get("playing") or d.get("transcoding",{}).get("hlsSessions") else 0)' <<<"$dashboard"
 }
 
-main
+# On one line, so that nothing is read from the file after main: the update replaces it.
+main; exit
