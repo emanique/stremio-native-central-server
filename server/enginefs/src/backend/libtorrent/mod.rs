@@ -610,7 +610,22 @@ impl TorrentBackend for LibtorrentBackend {
         trackers: Vec<String>,
     ) -> Result<Self::Handle> {
         let mut session = self.session.write().await;
-        let save_path = self.save_path.to_string_lossy().to_string();
+        let root = match self.storage_mode {
+            LibtorrentStorageMode::DiskBacked => {
+                let hash = match &source {
+                    TorrentSource::Url(url) => magnet_info_hash(url),
+                    TorrentSource::Bytes(data) => {
+                        libtorrent_sys::torrent_data_summary(data).map(|(hash, _)| hash)
+                    }
+                };
+                match hash {
+                    Some(hash) => crate::torrent_root::prepare(&self.save_path, &hash)?,
+                    None => self.save_path.clone(),
+                }
+            }
+            _ => self.save_path.clone(),
+        };
+        let save_path = root.to_string_lossy().to_string();
 
         let mut handle = match source {
             TorrentSource::Url(url) => {
@@ -712,8 +727,8 @@ impl TorrentBackend for LibtorrentBackend {
         self.playback.register_torrent(&info_hash).await;
         Ok(LibtorrentTorrentHandle {
             session: self.session.clone(),
+            save_path: crate::torrent_root::of(&self.save_path, &info_hash),
             info_hash,
-            save_path: self.save_path.clone(),
             config: self.config.clone(),
             storage_mode: self.storage_mode,
             stream_counter: self.stream_counter.clone(),
@@ -730,7 +745,7 @@ impl TorrentBackend for LibtorrentBackend {
             Ok(_) => Some(LibtorrentTorrentHandle {
                 session: self.session.clone(),
                 info_hash: info_hash.to_string(),
-                save_path: self.save_path.clone(),
+                save_path: crate::torrent_root::of(&self.save_path, info_hash),
                 config: self.config.clone(),
                 storage_mode: self.storage_mode,
                 stream_counter: self.stream_counter.clone(),

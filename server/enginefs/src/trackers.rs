@@ -6,7 +6,7 @@ use tracing::{debug, info, warn};
 use crate::tracker_prober::TrackerProber;
 
 const DEFAULT_TRACKERS_URL: &str =
-    "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt";
+    "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt";
 const REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60); // Check every hour
 
 /// Trait for tracker persistence (implemented by AppState or similar)

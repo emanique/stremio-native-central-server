@@ -282,7 +282,7 @@ async fn clean_cache(state: &Arc<AppState>) -> anyhow::Result<()> {
 }
 
 async fn remove_empty_parents(mut dir: &std::path::Path, root: &std::path::Path) {
-    while dir != root {
+    while dir != root && !enginefs::torrent_root::is_torrent_folder(root, dir) {
         if tokio::fs::remove_dir(dir).await.is_err() {
             break;
         }

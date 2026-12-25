@@ -37,6 +37,11 @@ namespace libtorrent_wrapper {
 // HELPER FUNCTIONS
 // ============================================================================
 
+// Hybrid torrents have two hashes. Links and .torrent files know them by the v1 one.
+static lt::sha1_hash primary_hash(const lt::info_hash_t &hashes) {
+  return hashes.has_v1() ? hashes.v1 : hashes.get_best();
+}
+
 static rust::String sha1_to_hex(const lt::sha1_hash &hash) {
   std::stringstream ss;
   ss << hash;
@@ -221,7 +226,7 @@ static void apply_streaming_performance_settings(lt::settings_pack &pack) {
 
 static TorrentStatus make_torrent_status(const lt::torrent_status &ts) {
   TorrentStatus status;
-  status.info_hash = sha1_to_hex(ts.info_hashes.get_best());
+  status.info_hash = sha1_to_hex(primary_hash(ts.info_hashes));
   status.info_hash_v2 = ts.info_hashes.has_v2()
                             ? sha256_to_hex(ts.info_hashes.v2)
                             : rust::String("");
@@ -515,7 +520,7 @@ session_add_torrent(Session &session, AddTorrentParams const &params) {
   lt::torrent_handle h = session.session.add_torrent(p);
   if (!h.is_valid())
     throw std::runtime_error("Failed to add torrent");
-  memory_label_last_unlabeled_storage(sha1_to_hex(h.info_hashes().get_best()));
+  memory_label_last_unlabeled_storage(sha1_to_hex(primary_hash(h.info_hashes())));
 
   return std::make_unique<TorrentHandle>(std::move(h));
 }
@@ -547,14 +552,14 @@ std::unique_ptr<TorrentHandle> session_add_magnet(Session &session,
   lt::torrent_handle h = session.session.add_torrent(p);
   if (!h.is_valid())
     throw std::runtime_error("Failed to add torrent");
-  memory_label_last_unlabeled_storage(sha1_to_hex(h.info_hashes().get_best()));
+  memory_label_last_unlabeled_storage(sha1_to_hex(primary_hash(h.info_hashes())));
 
   return std::make_unique<TorrentHandle>(std::move(h));
 }
 
 void session_remove_torrent(Session &session, TorrentHandle const &handle,
                             bool delete_files) {
-  auto info_hash = sha1_to_hex(handle.handle.info_hashes().get_best());
+  auto info_hash = sha1_to_hex(primary_hash(handle.handle.info_hashes()));
   lt::remove_flags_t flags =
       delete_files ? lt::session::delete_files : lt::remove_flags_t{};
   session.session.remove_torrent(handle.handle, flags);
@@ -675,7 +680,7 @@ rust::Vec<AlertInfo> session_pop_alerts(Session &session) {
 
     // Try to get info_hash if this is a torrent alert
     if (const auto *ta = dynamic_cast<const lt::torrent_alert *>(a)) {
-      info.info_hash = sha1_to_hex(ta->handle.info_hashes().get_best());
+      info.info_hash = sha1_to_hex(primary_hash(ta->handle.info_hashes()));
     }
 
     // Extract piece index from piece_finished_alert
@@ -772,7 +777,7 @@ bool handle_is_valid(TorrentHandle const &handle) {
 }
 
 rust::String handle_get_info_hash(TorrentHandle const &handle) {
-  return sha1_to_hex(handle.handle.info_hashes().get_best());
+  return sha1_to_hex(primary_hash(handle.handle.info_hashes()));
 }
 
 std::unique_ptr<TorrentHandle> handle_clone(TorrentHandle const &handle) {
@@ -1246,6 +1251,19 @@ int32_t get_file_error_alert_type() {
 
 int32_t get_performance_alert_type() {
   return lt::performance_alert::alert_type;
+}
+
+rust::String torrent_data_summary_text(rust::Slice<const std::uint8_t> data) {
+  lt::error_code ec;
+  auto loaded = lt::load_torrent_buffer(
+      {reinterpret_cast<const char *>(data.data()),
+       static_cast<std::ptrdiff_t>(data.size())},
+      ec, lt::load_torrent_limits{});
+  if (ec || !loaded.ti)
+    return rust::String("");
+  std::string text = std::string(sha1_to_hex(primary_hash(loaded.ti->info_hashes()))) +
+                     "\n" + loaded.ti->name();
+  return rust::String::lossy(text);
 }
 
 } // namespace libtorrent_wrapper

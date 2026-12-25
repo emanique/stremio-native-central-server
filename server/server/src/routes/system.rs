@@ -228,7 +228,7 @@ pub fn default_trackers_max() -> u64 {
 }
 
 pub fn default_trackers_url() -> String {
-    "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt".to_string()
+    "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt".to_string()
 }
 
 pub fn default_seeding_enabled() -> bool {

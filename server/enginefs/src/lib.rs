@@ -20,6 +20,7 @@ pub mod metadata_pins;
 pub mod piece_cache;
 pub mod piece_waiter;
 pub mod subtitles;
+pub mod torrent_root;
 pub mod tracker_prober;
 pub mod trackers;
 

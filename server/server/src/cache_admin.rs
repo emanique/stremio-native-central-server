@@ -84,6 +84,15 @@ fn torrent_dir(cache_root: &FsPath) -> PathBuf {
     cache_root.join("torrent-cache")
 }
 
+/// Hybrid torrents used to be saved under their v2 hash, so that they could not be deleted.
+fn rename_to_hash(path: &FsPath, hash: &str) {
+    let hash = hash.to_lowercase();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if valid_hash(stem) && !stem.eq_ignore_ascii_case(&hash) {
+        let _ = std::fs::rename(path, path.with_file_name(format!("{hash}.torrent")));
+    }
+}
+
 fn scan(cache_root: &FsPath) -> Vec<CacheEntry> {
     scan_dir(&torrent_dir(cache_root))
 }
@@ -101,6 +110,7 @@ fn scan_dir(dir: &FsPath) -> Vec<CacheEntry> {
         }
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let Ok(t) = parse_torrent(&bytes) else { continue };
+        rename_to_hash(&path, &t.info_hash);
         let size: u64 = t.files.iter().map(|f| f._length).sum();
         let mut tops: Vec<PathBuf> = Vec::new();
         if let Some(name) = t._name.as_deref().filter(|n| !n.is_empty()) {
@@ -115,6 +125,10 @@ fn scan_dir(dir: &FsPath) -> Vec<CacheEntry> {
             }
         }
         tops.retain(|p| p.exists() && !p.ends_with(".metadata"));
+        let own = enginefs::torrent_root::of(&dir, &t.info_hash);
+        if own != dir {
+            tops = vec![own];
+        }
         let name = t
             ._name
             .clone()
@@ -617,6 +631,7 @@ pub(crate) fn torrent_files(root: &FsPath, hash: &str) -> Vec<(usize, String, u6
     let dir = torrent_dir(root);
     let Ok(bytes) = std::fs::read(dir.join(".metadata").join(format!("{hash}.torrent"))) else { return Vec::new() };
     let Ok(t) = parse_torrent(&bytes) else { return Vec::new() };
+    let dir = enginefs::torrent_root::of(&dir, hash);
     t.files
         .iter()
         .enumerate()
@@ -967,7 +982,13 @@ async fn handle_upload(
     bencode_bytes(&mut torrent, b"info");
     torrent.extend_from_slice(&info);
     torrent.push(b'e');
-    if tokio::fs::rename(&part, &target).await.is_err() {
+    let own = dir.join(&hash);
+    let target = own.join(&name);
+    if target.exists() {
+        let _ = tokio::fs::remove_file(&part).await;
+        return (StatusCode::CONFLICT, "this film is already in the cache").into_response();
+    }
+    if tokio::fs::create_dir_all(&own).await.is_err() || tokio::fs::rename(&part, &target).await.is_err() {
         let _ = tokio::fs::remove_file(&part).await;
         return (StatusCode::INTERNAL_SERVER_ERROR, "could not store the film").into_response();
     }

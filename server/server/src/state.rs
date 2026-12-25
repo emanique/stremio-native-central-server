@@ -150,6 +150,12 @@ impl AppState {
                 );
                 settings.bt_max_connections = enginefs::backend::DEFAULT_BT_MAX_CONNECTIONS;
             }
+            // The default list was the "best" one; installs that kept it follow the new default,
+            // and fetch it now rather than at the next daily refresh.
+            if settings.trackers_source_url.ends_with("/ngosang/trackerslist/master/trackers_best.txt") {
+                settings.trackers_source_url = crate::routes::system::default_trackers_url();
+                settings.trackers_last_updated = 0;
+            }
             return settings;
         }
 

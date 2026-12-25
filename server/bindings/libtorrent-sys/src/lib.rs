@@ -530,6 +530,7 @@ mod ffi {
         // Utilities
         // ------------------------------------------------------------------------
         fn parse_magnet_uri(uri: &str) -> Result<AddTorrentParams>;
+        fn torrent_data_summary_text(data: &[u8]) -> String;
         fn handle_get_metadata(handle: &TorrentHandle) -> Vec<u8>;
         fn make_magnet_uri(handle: &TorrentHandle) -> String;
         fn libtorrent_version() -> String;
@@ -945,6 +946,13 @@ impl LibtorrentHandle {
 /// Get libtorrent version string
 pub fn version() -> String {
     ffi::libtorrent_version()
+}
+
+/// Hash (v1 when there is one) and name of the content of a .torrent file.
+pub fn torrent_data_summary(data: &[u8]) -> Option<(String, String)> {
+    let text = ffi::torrent_data_summary_text(data);
+    let (hash, name) = text.split_once('\n')?;
+    Some((hash.to_string(), name.to_string()))
 }
 
 /// Parse a magnet URI into AddTorrentParams

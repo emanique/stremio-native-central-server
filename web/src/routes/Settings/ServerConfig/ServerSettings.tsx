@@ -51,7 +51,7 @@ const SECTIONS: { title: string, fields: Field[] }[] = [
     {
         title: 'Trackers e descoberta de peers',
         fields: [
-            { key: 'trackersSourceUrl', label: 'URL da lista de trackers', description: 'Lista pública de trackers (um por linha) que o servidor descarrega, testa e ordena pelos mais rápidos. Vazio = lista por defeito (ngosang trackers_best).', kind: 'text' },
+            { key: 'trackersSourceUrl', label: 'URL da lista de trackers', description: 'Lista pública de trackers (um por linha) que o servidor descarrega, testa e ordena pelos mais rápidos. Vazio = lista por defeito (ngosang trackers_all).', kind: 'text' },
             { key: 'trackersMax', label: 'Trackers a usar da lista', description: 'Quantos dos trackers mais rápidos da lista são juntados a cada torrent. Mais trackers = mais peers, mas mais tráfego.', kind: 'number' },
             { key: 'trackersRefreshHours', label: 'Actualização da lista', description: 'De quantas em quantas horas a lista é descarregada e testada outra vez.', kind: 'number', unit: 'h' },
             { key: 'extraTrackers', label: 'Trackers adicionais', description: 'Trackers seus, separados por vírgula, juntados a todos os torrents além da lista.', kind: 'text' },
