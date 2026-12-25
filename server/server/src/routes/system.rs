@@ -466,11 +466,22 @@ pub async fn get_settings(State(state): State<AppState>) -> impl IntoResponse {
     }))
 }
 
+fn is_for_this_server(payload: &Value, cache_root: &str) -> bool {
+    payload["cacheRoot"].as_str().is_none_or(|root| root == cache_root)
+}
+
 pub async fn update_settings(state: &AppState, payload: &Value) -> anyhow::Result<()> {
     tracing::debug!("update_settings: received payload: {:?}", payload);
 
     // Merge with existing settings
     let mut settings = state.settings.write().await;
+
+    // An app sends back everything it read. With another cache folder it was read from another
+    // server (once, a phone's own limit emptied this cache), so nothing of it is used.
+    anyhow::ensure!(
+        is_for_this_server(payload, &settings.cache_root),
+        "these are the settings of another server"
+    );
 
     if let Some(obj) = payload.as_object() {
         // Update fields that are present in the payload
@@ -487,11 +498,6 @@ pub async fn update_settings(state: &AppState, payload: &Value) -> anyhow::Resul
             } else if let Some(n) = v.as_f64() {
                 settings.cache_size = n;
             }
-        }
-        if let Some(v) = obj.get("cacheRoot")
-            && let Some(s) = v.as_str()
-        {
-            settings.cache_root = s.to_string();
         }
         if let Some(v) = obj.get("proxyStreamsEnabled")
             && let Some(b) = v.as_bool()
@@ -988,5 +994,16 @@ mod tests {
     fn server_version_default_uses_crate_version() {
         let settings = ServerSettings::default();
         assert_eq!(settings.server_version, env!("CARGO_PKG_VERSION"));
+    }
+}
+
+#[cfg(test)]
+mod other_server_tests {
+    #[test]
+    fn settings_of_another_server_are_refused() {
+        let ok = |payload| super::is_for_this_server(&payload, "/srv/cache");
+        assert!(ok(serde_json::json!({ "cacheSize": 1 })));
+        assert!(ok(serde_json::json!({ "cacheSize": 1, "cacheRoot": "/srv/cache" })));
+        assert!(!ok(serde_json::json!({ "cacheSize": 1, "cacheRoot": "/data/user/0/app/cache" })));
     }
 }

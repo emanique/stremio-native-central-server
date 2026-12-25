@@ -17,7 +17,17 @@ REBOOT=0
 say() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@" >/dev/null; }
+# What is already installed is not asked for again, so an update downloads no system packages.
+installed() { local p; for p in "$1" "${1}t64"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q ' installed$' && return 0; done; return 1; }
+LISTS=0
+apt_lists() { [ $LISTS = 1 ] && return 0; LISTS=1; apt-get update -qq || warn "some package lists could not be updated"; }
+apt_install() {
+  local p missing=()
+  for p in "$@"; do installed "$p" || missing+=("$p"); done
+  [ ${#missing[@]} = 0 ] && return 0
+  apt_lists
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null
+}
 # Packages whose name or presence depends on the distribution: each one on its own, never fatal.
 apt_try() { local p; for p in "$@"; do apt_install "$p" 2>/dev/null || warn "package $p is not available here"; done; }
 fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 2 --output "$2" "$1"; }
@@ -56,8 +66,7 @@ find_package() {
 
 install_base() {
   say "System packages"
-  apt-get update -qq || warn "some package lists could not be updated"
-  apt_install ca-certificates curl iproute2 python3 python3-venv libgtk-3-0 libgomp1 libvulkan1 libva2 libva-drm2 || die "system packages could not be installed"
+  apt_install ca-certificates curl xz-utils iproute2 python3 python3-venv libgtk-3-0 libgomp1 libvulkan1 libva2 libva-drm2 || die "system packages could not be installed"
   apt_try libayatana-appindicator3-1 libxdo3
 }
 
@@ -93,7 +102,10 @@ install_drivers() {
     case $v in
       0x8086) found=1; echo "Intel graphics found"
         # The first one covers Broadwell (2014) and newer, the second one older chips.
-        if apt-cache show intel-media-va-driver-non-free >/dev/null 2>&1; then apt_try intel-media-va-driver-non-free; else apt_try intel-media-va-driver; fi
+        if ! installed intel-media-va-driver-non-free && ! installed intel-media-va-driver; then
+          apt_lists
+          if apt-cache show intel-media-va-driver-non-free >/dev/null 2>&1; then apt_try intel-media-va-driver-non-free; else apt_try intel-media-va-driver; fi
+        fi
         apt_try i965-va-driver mesa-vulkan-drivers ;;
       0x1002) found=1; echo "AMD graphics found"; apt_try mesa-va-drivers mesa-vulkan-drivers firmware-amd-graphics ;;
       0x10de) found=1; echo "NVIDIA graphics found"; install_nvidia ;;
@@ -110,13 +122,36 @@ install_files() {
   systemctl stop $SVC 2>/dev/null || true
   mkdir -p $APP
   # The Python environment and the models (over 800 MB) stay from one version to the next.
-  rm -rf $APP/web $APP/tools $APP/licenses $APP/subtitles/whisper/bin
+  rm -rf $APP/web $APP/licenses $APP/subtitles/whisper/bin
   cp -r "$PKG/." $APP/
   chown -R root:root $APP
   if ldd $APP/server | grep 'not found'; then die "libraries missing on this system"; fi
   install -d -o $USR -g $USR -m 750 $DATA
   install -m 644 $APP/$SVC.service /etc/systemd/system/$SVC.service
   systemctl daemon-reload
+}
+
+# FFmpeg is not in the package: it is large and seldom changes, so it is downloaded only when
+# the version installed is another one.
+install_ffmpeg() {
+  local dir=$APP/tools/ffmpeg version sha
+  # shellcheck disable=SC1091
+  . "$PKG/ffmpeg.env"
+  version=$FFMPEG_VERSION sha=$FFMPEG_SHA256_LINUX
+  if [ "$(cat $dir/.version 2>/dev/null)" = "$version" ]; then return 0; fi
+  # Installed by a package that carried it (1.0.5 and older).
+  if [ ! -e $dir/.version ] && $dir/ffmpeg -version 2>/dev/null | grep -q "^ffmpeg version ${version%-*}-Jellyfin"; then
+    echo "$version" > $dir/.version; return 0
+  fi
+  say "FFmpeg $version"
+  local name=jellyfin-ffmpeg_${version}_portable_linux64-gpl.tar.xz tmp
+  tmp=$(mktemp -d)
+  fetch "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v$version/$name" "$tmp/$name" || die "FFmpeg could not be downloaded"
+  echo "$sha  $tmp/$name" | sha256sum --check --status || die "the FFmpeg download is damaged"
+  rm -rf $dir && mkdir -p $dir
+  tar -xf "$tmp/$name" -C $dir
+  echo "$version" > $dir/.version
+  rm -rf "$tmp"
 }
 
 model() { # url file sha256
@@ -193,6 +228,7 @@ main() {
   find_package
   [ $DRIVERS = 0 ] || install_drivers
   install_files
+  install_ffmpeg
   if [ $SUBTITLES = 1 ]; then
     install_subtitles || { remove_subtitles; warn "the subtitle tools could not be installed; everything else works. Run the installer again to retry."; }
   fi

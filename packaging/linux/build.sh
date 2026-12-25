@@ -79,16 +79,14 @@ cmake --build "$WORK/whisper-build"
 
 step "Package"
 OUT=$WORK/$NAME
-rm -rf "$OUT" && mkdir -p "$OUT/subtitles/whisper/bin" "$OUT/tools/ffmpeg" "$OUT/licenses" dist
+rm -rf "$OUT" && mkdir -p "$OUT/subtitles/whisper/bin" "$OUT/licenses" dist
 cp "$WORK/target/release/server" "$OUT/"
 strip "$OUT/server"
 cp -r web/build "$OUT/web"
 cp subtitles/*.py subtitles/requirements.txt "$OUT/subtitles/"
 find "$WORK/whisper-build" \( -name whisper-cli -o -name whisper-server -o -name '*.so*' \) \( -type f -o -type l \) \
   -exec cp -a {} "$OUT/subtitles/whisper/bin/" \;
-f=jellyfin-ffmpeg_${FFMPEG_VERSION}_portable_linux64-gpl.tar.xz
-[ -f "$WORK/$f" ] || fetch "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v$FFMPEG_VERSION/$f" "$WORK/$f"
-tar -xf "$WORK/$f" -C "$OUT/tools/ffmpeg"
+grep '^FFMPEG_' packaging/versions.env > "$OUT/ffmpeg.env"
 cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/stremio-central-server.service VERSION "$OUT/"
 cp README.md "$OUT/"
 chmod 755 "$OUT"/*.sh "$OUT/server"
