@@ -201,11 +201,12 @@ start_server() {
   done
   curl -fs -o /dev/null http://127.0.0.1:11470/web/ || die "the web player does not answer"
   if [ $first = 1 ]; then
-    # 50 GB of cache, less on a small disk so that 5 GB stay free.
-    local size=53687091200 room
-    room=$(($(df --output=avail -B1 $DATA | tail -1) - 5368709120))
-    [ $room -lt $size ] && size=$room
-    [ $size -lt 2147483648 ] && size=2147483648
+    # 50 GB of cache, never more than half of the free disk, in whole GB (the server's own rule).
+    local gb
+    gb=$(($(df --output=avail -B1 $DATA | tail -1) / 2 / 1073741824))
+    [ $gb -gt 50 ] && gb=50
+    [ $gb -lt 1 ] && gb=1
+    local size=$((gb * 1073741824))
     curl -fs -o /dev/null -H 'Content-Type: application/json' -d "{\"cacheSize\":$size,\"proxyStreamsEnabled\":true,\"btMaxConnections\":400}" \
       http://127.0.0.1:11470/settings || warn "the initial settings were not saved; set them in Server Config"
   fi
