@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useModelState, useProfile } from 'stremio/common';
+import useResume from 'stremio/common/useResume';
 import type { PrimaryAction } from './Actions';
 import useStreamPlay from './Streams/useStreamPlay';
 import useEpisodeNavigation from './useEpisodeNavigation';
@@ -33,6 +34,7 @@ const usePrimaryAction = (metaItem: MetaItemMetaDetails | null, video: Video | n
     }, [video, streams]);
     const { href, target, download, play } = useStreamPlay(lastUsed, profile.settings.playerType, { videoId: video?.id, videoReleased: video?.released, canMarkWatched });
     const { openEpisode } = useEpisodeNavigation();
+    const resume = useResume();
 
     return useMemo(() => {
         const current = metaItem?.videos.find((video) => video.id === libraryItem?.state.video_id) ?? null;
@@ -57,13 +59,17 @@ const usePrimaryAction = (metaItem: MetaItemMetaDetails | null, video: Video | n
                 return null;
             }
 
+            const inPlayer = href !== null && href.startsWith('stremio:///player/');
             return {
                 label: t('LIBRARY_RESUME'),
                 sublabel: t('CONTINUE_WATCHING_TIME_LEFT', { minutes }),
-                href,
+                href: inPlayer ? null : href,
                 target,
                 download,
-                onClick: play,
+                onClick: inPlayer ? () => {
+                    play();
+                    resume(href);
+                } : play,
             };
         }
 
@@ -76,10 +82,9 @@ const usePrimaryAction = (metaItem: MetaItemMetaDetails | null, video: Video | n
         return {
             label: episode !== null ? `${t('LIBRARY_RESUME')} ${episode}` : t('LIBRARY_RESUME'),
             sublabel: t('CONTINUE_WATCHING_TIME_LEFT', { minutes }),
-            href: resumeHref,
-            onClick: resumeHref === null ? () => openEpisode(current.deepLinks.metaDetailsStreams, fromSeason) : undefined,
+            onClick: () => resumeHref === null ? openEpisode(current.deepLinks.metaDetailsStreams, fromSeason) : resume(resumeHref),
         };
-    }, [local, metaItem, video, libraryItem, lastUsed, href, target, download, play, resumeHref, openEpisode, selectedSeason, t]);
+    }, [local, metaItem, video, libraryItem, lastUsed, href, target, download, play, resumeHref, resume, openEpisode, selectedSeason, t]);
 };
 
 export default usePrimaryAction;

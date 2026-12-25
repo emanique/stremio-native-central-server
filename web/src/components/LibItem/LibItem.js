@@ -1,17 +1,16 @@
 // Copyright (C) 2017-2023 Smart code 203358507
 
 const React = require('react');
-const { useNavigate } = require('react-router');
 const { useNavigateWithOrigin } = require('stremio-router');
-const { default: toPath } = require('stremio-router/toPath');
 const PropTypes = require('prop-types');
 const { useCore } = require('stremio/core');
 const { default: getMetaDetailsHref } = require('stremio/common/getMetaDetailsHref');
+const { default: useResume } = require('stremio/common/useResume');
 const MetaItem = require('stremio/components/MetaItem');
 const { t } = require('i18next');
 
 const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, ...props }) => {
-    const navigate = useNavigate();
+    const resume = useResume();
     const { navigateWithOrigin } = useNavigateWithOrigin();
     const core = useCore();
     const detailsHref = React.useMemo(() => getMetaDetailsHref(props.deepLinks, detailsVideosFirst), [props.deepLinks, detailsVideosFirst]);
@@ -57,7 +56,7 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
             switch (event.value) {
                 case 'play': {
                     if (typeof playerHref === 'string') {
-                        navigate(toPath(playerHref));
+                        resume(playerHref);
                     }
 
                     break;
@@ -120,14 +119,14 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
                 }
             }
         }
-    }, [_id, detailsHref, navigate, navigateWithOrigin, playerHref, props.optionOnSelect, watched]);
+    }, [_id, detailsHref, resume, navigateWithOrigin, playerHref, props.optionOnSelect, watched]);
 
     const onPlayClick = React.useCallback((event) => {
         event.preventDefault();
         if (typeof playerHref === 'string') {
-            navigate(toPath(playerHref));
+            resume(playerHref);
         }
-    }, [navigate, playerHref]);
+    }, [resume, playerHref]);
 
     return (
         <MetaItem
