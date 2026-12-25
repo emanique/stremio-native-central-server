@@ -4,6 +4,8 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run it with sudo" >&2; exit 1; }
 systemctl disable --now stremio-central-server 2>/dev/null || true
 rm -f /etc/systemd/system/stremio-central-server.service
+systemctl disable --now stremio-central-update.path 2>/dev/null || true
+rm -f /etc/systemd/system/stremio-central-update.service /etc/systemd/system/stremio-central-update.path
 systemctl daemon-reload
 rm -rf /opt/stremio-central-server
 if [ "${1:-}" = --purge ]; then

@@ -6,6 +6,7 @@ import { MultiselectMenu } from 'stremio/components';
 import { Group, Row, RowButton } from '../components';
 import useStreamingOptions from '../Streaming/useStreamingOptions';
 import ServerSettings from './ServerSettings';
+import PackageUpdate from './PackageUpdate';
 import styles from './ServerConfig.less';
 
 type Props = {
@@ -263,11 +264,14 @@ const ServerConfig = ({ mode, profile, streamingServer }: Props) => {
     const c = dash?.cache ?? {};
     const limit = c.limit ?? 0;
     const header = (
-        <Group>
-            <Row label={`${dash ? 'Online' : 'Offline'} · ${base}`} description={dash ? `v${dash.server.version} · ${uptime(dash.server.uptimeSecs)}` : undefined}>
-                <div className={dash ? styles['online'] : styles['offline']} />
-            </Row>
-        </Group>
+        <React.Fragment>
+            <Group>
+                <Row label={`${dash ? 'Online' : 'Offline'} · ${base}`} description={dash ? `v${dash.server.version} · ${uptime(dash.server.uptimeSecs)}` : undefined}>
+                    <div className={dash ? styles['online'] : styles['offline']} />
+                </Row>
+            </Group>
+            <PackageUpdate base={base} />
+        </React.Fragment>
     );
 
     if (mode === 'settings') {

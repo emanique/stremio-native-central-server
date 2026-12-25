@@ -128,7 +128,10 @@ install_files() {
   if ldd $APP/server | grep 'not found'; then die "libraries missing on this system"; fi
   install -d -o $USR -g $USR -m 750 $DATA
   install -m 644 $APP/$SVC.service /etc/systemd/system/$SVC.service
+  # Lets the web player ask for an update; it is done by the system, not by the server.
+  install -m 644 $APP/stremio-central-update.service $APP/stremio-central-update.path /etc/systemd/system/
   systemctl daemon-reload
+  systemctl enable --quiet --now stremio-central-update.path
 }
 
 # FFmpeg is not in the package: it is large and seldom changes, so it is downloaded only when

@@ -25,7 +25,8 @@ At the end, open `http://<address of that computer>:11470` on any device of the 
 | Drivers | Linux: installed from the distribution's packages. Windows: looked for in Windows Update when the card has none. A new NVIDIA driver on Linux needs one restart, and with Secure Boot on the system may ask to enroll a key. |
 | HTTPS (port 12470) | The server asks Stremio's service (api.strem.io) for the certificate by itself, without an account, and renews it. The address is shown at the end of the installation and saved in `https-address.txt` beside the settings. TVs need HTTPS. |
 | Cache | 50 GB on a new installation, never more than half of the free disk. Change it in Server Config. |
-| FFmpeg | Included. |
+| Updates | Server Config shows when there is a new version and installs it on request, waiting until nothing is playing. |
+| FFmpeg | Linux: downloaded by the installer. Windows: included. |
 | Start | With the computer, before anyone signs in, under an account without privileges. |
 
 Portuguese subtitles can be made on the server from English films (whisper.cpp and a local translation model). Their models, about 900 MB, are downloaded during installation. They need about 1.5 GB of free memory.

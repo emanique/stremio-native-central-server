@@ -48,6 +48,7 @@ $env:CARGO_TARGET_DIR = "$Work\target"
 $env:CARGO_HOME = "$Work\cargo"
 # Keeps the folders, and with them the user name, of the computer that builds out of the binaries.
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~ --remap-path-prefix=$src=."
+$env:STREMIO_SERVER_VERSION = $version
 Push-Location server; try { Run cargo build --release --locked -p server --bin server } finally { Pop-Location }
 
 Step 'whisper.cpp'
@@ -88,7 +89,7 @@ Expand-Archive "$Work\python.zip" "$Work\python-pkg" -Force
 Copy-Item -Recurse "$Work\python-pkg\tools" "$out\subtitles\python"
 Run "$out\subtitles\python\python.exe" -m pip install --quiet --disable-pip-version-check -r subtitles\requirements.txt
 Fetch 'https://aka.ms/vs/17/release/vc_redist.x64.exe' "$Work\vc_redist.x64.exe"
-Copy-Item "$Work\vc_redist.x64.exe", packaging\windows\setup.ps1, VERSION, README.md $out
+Copy-Item "$Work\vc_redist.x64.exe", packaging\windows\setup.ps1, packaging\windows\update.ps1, VERSION, README.md $out
 
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 not found' }

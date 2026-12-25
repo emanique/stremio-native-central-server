@@ -156,6 +156,8 @@ impl AppState {
                 settings.trackers_source_url = crate::routes::system::default_trackers_url();
                 settings.trackers_last_updated = 0;
             }
+            // The file keeps what was running when it was written: show what runs now.
+            settings.server_version = crate::VERSION.to_string();
             return settings;
         }
 

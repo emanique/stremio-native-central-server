@@ -20,6 +20,12 @@ pub const DEFAULT_HTTPS_PORT: u16 = 12470;
 pub static GLOBAL_STATE: once_cell::sync::Lazy<std::sync::RwLock<Option<AppState>>> =
     once_cell::sync::Lazy::new(|| std::sync::RwLock::new(None));
 
+/// The version of the package this server was built for, or the crate's own.
+pub const VERSION: &str = match option_env!("STREMIO_SERVER_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub mod tray;
 
@@ -52,6 +58,7 @@ mod ffmpeg_setup;
 mod https;
 mod local_addon;
 mod myplaylist;
+mod package_update;
 mod routes;
 mod ssdp;
 mod state;
@@ -838,6 +845,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/central-subtitles", central_subs::addon_router())
         .nest("/central-live", central_subs::live_router())
         .merge(cache_admin::dashboard_router())
+        .merge(package_update::router())
         .nest("/proxy", routes::proxy::router())
         .nest("/ftp", routes::ftp::router())
         .route("/samples/{filename}", get(routes::system::get_samples))

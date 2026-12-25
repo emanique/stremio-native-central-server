@@ -39,7 +39,7 @@ export LIBTORRENT_PREFIX=$WORK/libtorrent PKG_CONFIG_PATH=$WORK/libtorrent/lib/p
 pkg-config --exact-version=2.1.1 libtorrent-rasterbar || bash packaging/linux/install-libtorrent.sh
 
 step "Server"
-(cd server && CARGO_TARGET_DIR=$WORK/target cargo build --release --locked -p server --bin server)
+(cd server && STREMIO_SERVER_VERSION=$VERSION CARGO_TARGET_DIR=$WORK/target cargo build --release --locked -p server --bin server)
 
 step "Core of the web player"
 command -v wasm-pack >/dev/null || CARGO_TARGET_DIR=$WORK/wasm-pack cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
@@ -87,7 +87,8 @@ cp subtitles/*.py subtitles/requirements.txt "$OUT/subtitles/"
 find "$WORK/whisper-build" \( -name whisper-cli -o -name whisper-server -o -name '*.so*' \) \( -type f -o -type l \) \
   -exec cp -a {} "$OUT/subtitles/whisper/bin/" \;
 grep '^FFMPEG_' packaging/versions.env > "$OUT/ffmpeg.env"
-cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/stremio-central-server.service VERSION "$OUT/"
+cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/update.sh packaging/linux/stremio-central-server.service \
+  packaging/linux/stremio-central-update.service packaging/linux/stremio-central-update.path VERSION "$OUT/"
 cp README.md "$OUT/"
 chmod 755 "$OUT"/*.sh "$OUT/server"
 cp server/LICENSE "$OUT/licenses/stream-server.txt"

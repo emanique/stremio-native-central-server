@@ -22,6 +22,7 @@ if ($Stop) { Stop-Server; exit 0 }
 if ($Remove) {
   Stop-Server
   Unregister-ScheduledTask $task -Confirm:$false -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask "$task update" -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -Group $task -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   exit 0
 }
@@ -81,6 +82,14 @@ function Install-Server {
   Get-NetFirewallRule -Group $task -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   foreach ($protocol in 'TCP', 'UDP') {
     New-NetFirewallRule -DisplayName "$task ($protocol)" -Group $task -Direction Inbound -Action Allow -Protocol $protocol -Program "$app\server.exe" -Profile Private, Domain | Out-Null
+  }
+  # Does the updates asked for in the web player. Left as it is when it exists: during an update it
+  # is the one running this installer.
+  if (-not (Get-ScheduledTask "$task update" -ErrorAction SilentlyContinue)) {
+    $update = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$app\update.ps1`""
+    $minute = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask "$task update" -Action $update -Trigger $minute -User 'SYSTEM' -RunLevel Highest `
+      -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 8) -MultipleInstances IgnoreNew) | Out-Null
   }
   Start-ScheduledTask $task
   for ($n = 0; ; $n++) {

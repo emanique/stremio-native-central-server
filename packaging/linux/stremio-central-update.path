@@ -1,0 +1,8 @@
+[Unit]
+Description=Waits for an update to be asked for in the Stremio web player
+
+[Path]
+PathExists=/var/lib/stremio-central-server/config/stremio-server/update-request
+
+[Install]
+WantedBy=multi-user.target
