@@ -114,7 +114,7 @@ pub fn update_profile<E: Env + 'static>(
         Msg::Action(Action::Ctx(ActionCtx::PullAddonsFromAPI)) => match profile.auth_key() {
             Some(auth_key) => {
                 *addons_generation += 1;
-                Effects::one(pull_addons_from_api::<E>(auth_key, *addons_generation)).unchanged()
+                Effects::one(pull_addons_from_api::<E>(auth_key, profile.master_key.as_ref(), *addons_generation)).unchanged()
             }
             _ => {
                 let next_addons = profile
@@ -424,7 +424,8 @@ pub fn update_profile<E: Env + 'static>(
                 auth: Some(auth.to_owned()),
                 master_key: master_key.to_owned(),
                 addons: vec![],
-                addons_locked: false,
+                // Not known yet: nothing may be saved over the profile's own add-ons until they arrive.
+                addons_locked: true,
                 settings,
                 inactive_settings,
             };
@@ -434,7 +435,7 @@ pub fn update_profile<E: Env + 'static>(
                 *addons_generation += 1;
                 let save_effect = Effects::msg(Msg::Internal(Internal::ProfileChanged));
                 let addons_effect =
-                    Effects::one(pull_addons_from_api::<E>(&auth.key, *addons_generation));
+                    Effects::one(pull_addons_from_api::<E>(&auth.key, master_key.as_ref(), *addons_generation));
                 let profile_switched_event = Effects::msg(Msg::Event(Event::ProfileSwitched {
                     uid: Some(auth.user.id.clone()),
                 }));
@@ -449,7 +450,7 @@ pub fn update_profile<E: Env + 'static>(
         Msg::Internal(Internal::ActiveProfileDataImported) => match profile.auth_key() {
             Some(auth_key) => {
                 *addons_generation += 1;
-                Effects::one(pull_addons_from_api::<E>(auth_key, *addons_generation)).unchanged()
+                Effects::one(pull_addons_from_api::<E>(auth_key, profile.master_key.as_ref(), *addons_generation)).unchanged()
             }
             _ => Effects::none().unchanged(),
         },
@@ -484,15 +485,30 @@ pub fn update_profile<E: Env + 'static>(
             profile
                 .addons
                 .retain(|addon| addon.manifest.id != manifest.id);
-            Effects::msg(Msg::Internal(Internal::InstallAddon {
-                addon: Descriptor {
-                    manifest: manifest.to_owned(),
-                    transport_url: transport_url.to_owned(),
-                    flags: Default::default(),
-                },
-                update_all_profiles: false,
+            profile.addons.push(Descriptor {
+                manifest: manifest.to_owned(),
+                transport_url: transport_url.to_owned(),
+                flags: Default::default(),
+            });
+            let push_to_api_effects = match profile.auth_key() {
+                Some(auth_key) => {
+                    let server_addons = profile
+                        .addons
+                        .iter()
+                        .filter(|addon| is_server_addon(addon))
+                        .cloned()
+                        .collect();
+                    Effects::one(push_server_addons_to_api::<E>(server_addons, auth_key))
+                        .unchanged()
+                }
+                _ => Effects::none().unchanged(),
+            };
+            Effects::msg(Msg::Event(Event::AddonInstalled {
+                transport_url: transport_url.to_owned(),
+                id: manifest.id.to_owned(),
             }))
-            .unchanged()
+            .join(push_to_api_effects)
+            .join(Effects::msg(Msg::Internal(Internal::ProfileChanged)))
         }
         Msg::Internal(Internal::InstallAddon {
             addon,
@@ -635,8 +651,10 @@ pub fn update_profile<E: Env + 'static>(
                         }
                     }
                     let addons = &addons;
-                    let profile_changed_effects = if profile.addons != *addons {
+                    let profile_changed_effects = if profile.addons != *addons || profile.addons_locked
+                    {
                         addons.clone_into(&mut profile.addons);
+                        profile.addons_locked = false;
 
                         Effects::msg(Msg::Internal(Internal::ProfileChanged))
                     } else {
@@ -825,6 +843,57 @@ fn push_addons_to_api<E: Env + 'static>(addons: Vec<Descriptor>, auth_key: &Auth
     .into()
 }
 
+/// Puts the add-ons of the streaming server in the account. The list is read from the account first,
+/// because the one on this device can be old or not loaded yet, and saving it would remove add-ons.
+fn push_server_addons_to_api<E: Env + 'static>(
+    server_addons: Vec<Descriptor>,
+    auth_key: &AuthKey,
+) -> Effect {
+    let auth_key = auth_key.to_owned();
+    let transport_urls = server_addons
+        .iter()
+        .map(|addon| &addon.transport_url)
+        .cloned()
+        .collect::<Vec<_>>();
+    EffectFuture::Concurrent(
+        fetch_api::<E, _, _, CollectionResponse>(&APIRequest::AddonCollectionGet {
+            auth_key: auth_key.to_owned(),
+            update: true,
+        })
+        .map_err(CtxError::from)
+        .and_then(|result| match result {
+            APIResult::Ok(result) => future::ok(result),
+            APIResult::Err(error) => future::err(CtxError::from(error)),
+        })
+        .and_then(move |CollectionResponse { mut addons, .. }| {
+            addons.retain(|addon| {
+                !server_addons
+                    .iter()
+                    .any(|server_addon| server_addon.manifest.id == addon.manifest.id)
+            });
+            addons.extend(server_addons);
+            fetch_api::<E, _, _, SuccessResponse>(&APIRequest::AddonCollectionSet {
+                auth_key,
+                action: AddonAction::SetAddons { addons },
+            })
+            .map_err(CtxError::from)
+            .and_then(|result| match result {
+                APIResult::Ok(result) => future::ok(result),
+                APIResult::Err(error) => future::err(CtxError::from(error)),
+            })
+        })
+        .map(move |result| match result {
+            Ok(_) => Msg::Event(Event::AddonsPushedToAPI { transport_urls }),
+            Err(error) => Msg::Event(Event::Error {
+                error,
+                source: Box::new(Event::AddonsPushedToAPI { transport_urls }),
+            }),
+        })
+        .boxed_env(),
+    )
+    .into()
+}
+
 fn pull_user_from_api<E: Env + 'static>(auth_key: &AuthKey, overwritten: bool) -> Effect {
     let request = APIRequest::GetUser {
         auth_key: auth_key.to_owned(),
@@ -873,30 +942,81 @@ fn push_user_to_api<E: Env + 'static>(user: User, auth_key: &AuthKey) -> Effect 
     .into()
 }
 
-fn pull_addons_from_api<E: Env + 'static>(auth_key: &AuthKey, generation: u64) -> Effect {
+fn pull_addons_from_api<E: Env + 'static>(
+    auth_key: &AuthKey,
+    master_key: Option<&AuthKey>,
+    generation: u64,
+) -> Effect {
     let auth_key = auth_key.to_owned();
-    let request = APIRequest::AddonCollectionGet {
-        auth_key: auth_key.clone(),
-        update: true,
-    };
+    let master_key = master_key.filter(|key| **key != auth_key).cloned();
+    // Asked for now and not when the effect runs, so that pulls keep the order they were made in.
+    let addons = get_addons::<E>(&auth_key);
     EffectFuture::Concurrent(
-        fetch_api::<E, _, _, _>(&request)
-            .map_err(CtxError::from)
-            .and_then(|result| match result {
-                APIResult::Ok(result) => future::ok(result),
-                APIResult::Err(error) => future::err(CtxError::from(error)),
+        async move {
+            let result = async {
+                let addons = addons.await?;
+                let Some(master_key) = master_key else {
+                    return Ok(addons);
+                };
+                // The add-ons of the main account belong to all its profiles. When they cannot be
+                // read, the profile goes on with its own.
+                let Ok(master_addons) = get_addons::<E>(&master_key).await else {
+                    return Ok(addons);
+                };
+                let shared = share_addons(master_addons, &addons);
+                if shared != addons {
+                    // The profile works with them even when they cannot be saved in it.
+                    let _ = fetch_api::<E, _, _, SuccessResponse>(&APIRequest::AddonCollectionSet {
+                        auth_key: auth_key.to_owned(),
+                        action: AddonAction::SetAddons {
+                            addons: shared.to_owned(),
+                        },
+                    })
+                    .await;
+                }
+                Ok(shared)
+            }
+            .await;
+            Msg::Internal(Internal::AddonsAPIResult {
+                auth_key,
+                generation,
+                result,
             })
-            .map_ok(|CollectionResponse { addons, .. }| addons)
-            .map(move |result| {
-                Msg::Internal(Internal::AddonsAPIResult {
-                    auth_key,
-                    generation,
-                    result,
-                })
-            })
-            .boxed_env(),
+        }
+        .boxed_env(),
     )
     .into()
+}
+
+fn get_addons<E: Env + 'static>(
+    auth_key: &AuthKey,
+) -> EnvFuture<'static, Result<Vec<Descriptor>, CtxError>> {
+    fetch_api::<E, _, _, CollectionResponse>(&APIRequest::AddonCollectionGet {
+        auth_key: auth_key.to_owned(),
+        update: true,
+    })
+    .map_err(CtxError::from)
+    .and_then(|result| match result {
+        APIResult::Ok(CollectionResponse { addons, .. }) => future::ok(addons),
+        APIResult::Err(error) => future::err(CtxError::from(error)),
+    })
+    .boxed_env()
+}
+
+/// The add-ons of the main account followed by the ones that only the profile has. Nothing is
+/// taken from the profile, so a main list that is empty or damaged does no harm.
+fn share_addons(master_addons: Vec<Descriptor>, addons: &[Descriptor]) -> Vec<Descriptor> {
+    let mut shared = master_addons;
+    for addon in addons {
+        let is_shared = shared.iter().any(|shared_addon| {
+            shared_addon.transport_url == addon.transport_url
+                || (is_server_addon(addon) && shared_addon.manifest.id == addon.manifest.id)
+        });
+        if !is_shared {
+            shared.push(addon.to_owned());
+        }
+    }
+    shared
 }
 
 fn push_profile_to_storage<E: Env + 'static>(profile: &Profile) -> Effect {

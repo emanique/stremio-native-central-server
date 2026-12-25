@@ -11,7 +11,7 @@ use crate::{
     },
     runtime::{
         msg::{Action, ActionCtx, ActionStreamingServer},
-        EnvFutureExt, Runtime, RuntimeAction, TryEnvFuture,
+        EnvError, EnvFutureExt, Runtime, RuntimeAction, TryEnvFuture,
     },
     types::{
         addon::{Descriptor, Manifest},
@@ -199,4 +199,123 @@ fn server_addon_is_given_to_the_next_account() {
         })
     });
     assert_eq!(has_server_addon(), 1, "given back when it is missing");
+}
+
+#[test]
+fn switching_profile_keeps_the_add_ons_of_the_profile() {
+    use crate::{
+        types::{
+            api::{APIResult, AuthenticateProfileResponse, CollectionResponse, SuccessResponse},
+            profile::{Auth, AuthKey, User},
+            True,
+        },
+    };
+    use chrono::Utc;
+    use std::sync::{Arc, Mutex};
+
+    let _env_mutex = TestEnv::reset().expect("Should have exclusive lock to TestEnv");
+    let account = Arc::new(Mutex::new(vec![addon_fixture("https://other_addon")]));
+    let saved = account.clone();
+    *FETCH_HANDLER.write().unwrap() = Box::new(move |request: Request| {
+        if request.url.ends_with("/premiumPrefs/authenticateProfile") {
+            return future::ok(Box::new(APIResult::Ok(AuthenticateProfileResponse {
+                auth_key: AuthKey("profile_key".to_owned()),
+                user: User {
+                    id: "profile".into(),
+                    ..Default::default()
+                },
+            })) as Box<dyn Any + Send>)
+            .boxed_env();
+        }
+        if request.url == "https://api.strem.io/api/addonCollectionGet" {
+            let addons = if request.body.contains("master_key") {
+                vec![addon_fixture("https://torrentio_addon")]
+            } else {
+                saved.lock().unwrap().to_owned()
+            };
+            return future::ok(Box::new(APIResult::Ok(CollectionResponse {
+                addons,
+                last_modified: Utc::now(),
+            })) as Box<dyn Any + Send>)
+            .boxed_env();
+        }
+        if request.url == "https://api.strem.io/api/addonCollectionSet" {
+            let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(body["authKey"], "profile_key", "the main account is not written");
+            *saved.lock().unwrap() = serde_json::from_value(body["addons"].to_owned()).unwrap();
+            return future::ok(Box::new(APIResult::Ok(SuccessResponse { success: True {} }))
+                as Box<dyn Any + Send>)
+            .boxed_env();
+        }
+        if request.url.starts_with("https://api.strem.io/") {
+            return future::err(EnvError::Fetch("not part of this test".to_owned())).boxed_env();
+        }
+        // The same answers as the server of these tests, at an address other devices can use.
+        fetch_handler(Request {
+            url: request.url.replace("192.168.0.20", "127.0.0.1"),
+            ..request
+        })
+    });
+    let mut profile = Profile {
+        auth: Some(Auth {
+            key: AuthKey("master_key".to_owned()),
+            user: User {
+                id: "master".into(),
+                ..Default::default()
+            },
+        }),
+        addons: vec![
+            addon_fixture("https://torrentio_addon"),
+            Descriptor {
+                manifest: server_addon_manifest(),
+                ..addon_fixture("http://192.168.0.20:11470/myplaylist/manifest.json")
+            },
+        ],
+        ..Default::default()
+    };
+    profile.settings.streaming_server_url = Url::parse("http://192.168.0.20:11470").unwrap();
+    let (streaming_server, ..) = StreamingServer::new::<TestEnv>(&profile);
+    let (runtime, _rx) = Runtime::<TestEnv, _>::new(
+        TestModel {
+            ctx: Ctx {
+                profile,
+                ..Default::default()
+            },
+            streaming_server,
+        },
+        vec![],
+        1000,
+    );
+    TestEnv::run(|| {
+        runtime.dispatch(RuntimeAction {
+            field: None,
+            action: Action::StreamingServer(ActionStreamingServer::Reload),
+        })
+    });
+    TestEnv::run(|| {
+        runtime.dispatch(RuntimeAction {
+            field: None,
+            action: Action::Ctx(ActionCtx::SwitchProfile {
+                profile_id: Some("profile".into()),
+                pin: None,
+            }),
+        })
+    });
+    let urls = |addons: &[Descriptor]| {
+        addons
+            .iter()
+            .map(|addon| addon.transport_url.to_string())
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        "https://torrentio_addon/".to_owned(),
+        "https://other_addon/".to_owned(),
+        "http://192.168.0.20:11470/myplaylist/manifest.json".to_owned(),
+    ];
+    assert_eq!(urls(&account.lock().unwrap()), expected, "in the account");
+    assert_eq!(
+        urls(&runtime.model().unwrap().ctx.profile.addons),
+        expected,
+        "on this device"
+    );
 }
