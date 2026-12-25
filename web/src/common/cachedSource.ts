@@ -1,6 +1,6 @@
-// Continue Watching opens the source that was used last, whatever server it was used with. After
-// a change of server the film may be in the cache of the new one from another source: that one is
-// opened then, instead of downloading the old source again.
+// Continue Watching opens the source that the server in use has in its cache, and between equals the
+// one opened last on that server by any device. A device remembers only its own last source: it is
+// opened when the server has nothing of the title.
 
 export type Kept = 'nothing' | 'part' | 'all';
 
@@ -36,27 +36,53 @@ export const better = <T extends Source>(sources: { source: T, kept: Kept }[], r
     return sources.find(({ kept }) => ORDER.indexOf(kept) === most)?.source ?? null;
 };
 
-const search = async (server: string, type: string, videoId: string, remembered: string, signal: AbortSignal): Promise<Source | null> => {
-    const get = async (path: string) => {
-        const response = await fetch(`${server}${path}`, { signal });
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
+type Get = (path: string) => Promise<Response>;
 
-        return response.json();
-    };
+const json = async (response: Response) => {
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
 
-    const { streams } = await get(`/myplaylist/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`) as { streams?: Source[] };
+    return response.json();
+};
+
+/** For servers before /myplaylist/resume. */
+const search = async (get: Get, type: string, videoId: string, remembered: string): Promise<Source | null> => {
+    const { streams } = await json(await get(`/myplaylist/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`)) as { streams?: Source[] };
     if (!Array.isArray(streams) || streams.length === 0) {
         return null;
     }
 
-    const list = await get('/cache/list') as CacheList;
+    const list = await json(await get('/cache/list')) as CacheList;
     const sources = await Promise.all(streams.map(async (source) => {
-        const files = await get(`/cache/${source.infoHash}/files`).catch(() => null) as CacheFiles;
+        const files = await get(`/cache/${source.infoHash}/files`).then(json).catch(() => null) as CacheFiles;
         return { source, kept: kept(list, files, source.infoHash ?? '', source.fileIdx ?? -1) };
     }));
     return better(sources, remembered);
+};
+
+/** The source to open, or null to open the one that this device remembers. */
+export const cachedSource = async (serverUrl: string, type: string, videoId: string, remembered = ''): Promise<Source | null> => {
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), TIMEOUT);
+    try {
+        const server = serverUrl.replace(/\/+$/, '');
+        const get: Get = (path) => fetch(`${server}${path}`, { signal: abort.signal });
+        const query = remembered.length > 0 ? `?remembered=${encodeURIComponent(remembered)}` : '';
+        const response = await get(`/myplaylist/resume/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json${query}`);
+        const source = response.status === 404 ?
+            await search(get, type, videoId, remembered)
+            :
+            (await json(response) as { source: Source | null }).source;
+        return typeof source?.infoHash === 'string' && !same(source.infoHash, remembered) ?
+            { infoHash: source.infoHash, fileIdx: source.fileIdx }
+            :
+            null;
+    } catch (_) {
+        return null;
+    } finally {
+        clearTimeout(timeout);
+    }
 };
 
 type Transport = {
@@ -64,13 +90,25 @@ type Transport = {
     encodeStream: (stream: Stream) => Promise<string>,
 };
 
+const CINEMETA = 'https://v3-cinemeta.strem.io/manifest.json';
+
+const addonUrl = (serverUrl: string) => `${serverUrl.replace(/\/+$/, '')}/myplaylist/manifest.json`;
+
+/** Link of a source of the server, for a title that this device has never opened. */
+export const cachedHref = async (serverUrl: string, type: string, id: string, videoId: string, transport: Transport): Promise<string | null> => {
+    const source = await cachedSource(serverUrl, type, videoId);
+    const encoded = source !== null ? await transport.encodeStream(source as Stream).catch(() => null) : null;
+    return typeof encoded === 'string' ?
+        `#/player/${[encoded, addonUrl(serverUrl), CINEMETA, type, id, videoId].map(encodeURIComponent).join('/')}`
+        :
+        null;
+};
+
 /**
- * `href` is the link of a remembered source: stremio:///player/{stream}/{its add-on}/{meta add-on}/{type}/{id}/{video}.
+ * `href` is the link of a remembered source: #/player/{stream}/{its add-on}/{meta add-on}/{type}/{id}/{video}.
  * Returns the same link when there is nothing better, or when the server does not answer in time.
  */
 export const preferCached = async (href: string, serverUrl: string, transport: Transport): Promise<string> => {
-    const abort = new AbortController();
-    const timeout = setTimeout(() => abort.abort(), TIMEOUT);
     try {
         const [path, query] = href.split('?');
         const start = path.indexOf('/player/') + '/player/'.length;
@@ -86,19 +124,16 @@ export const preferCached = async (href: string, serverUrl: string, transport: T
             return href;
         }
 
-        const server = serverUrl.replace(/\/+$/, '');
-        const source = await search(server, type, videoId, remembered.infoHash, abort.signal);
+        const source = await cachedSource(serverUrl, type, videoId, remembered.infoHash);
         const encoded = source !== null ? await transport.encodeStream(source as Stream) : null;
         if (typeof encoded !== 'string') {
             return href;
         }
 
         segments[0] = encodeURIComponent(encoded);
-        segments[1] = encodeURIComponent(`${server}/myplaylist/manifest.json`);
+        segments[1] = encodeURIComponent(addonUrl(serverUrl));
         return `${path.slice(0, start)}${segments.join('/')}${query !== undefined ? `?${query}` : ''}`;
     } catch (_) {
         return href;
-    } finally {
-        clearTimeout(timeout);
     }
 };

@@ -15,6 +15,17 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
     const core = useCore();
     const detailsHref = React.useMemo(() => getMetaDetailsHref(props.deepLinks, detailsVideosFirst), [props.deepLinks, detailsVideosFirst]);
     const playerHref = props.deepLinks && typeof props.deepLinks.player === 'string' ? props.deepLinks.player : null;
+    // A film started on another device has no source here: the server is asked for it.
+    const startedElsewhere = playerHref === null && props.progress > 0 && typeof _id === 'string' && _id.startsWith('tt') && typeof props.type === 'string' && typeof detailsHref === 'string';
+    const canPlay = playerHref !== null || startedElsewhere;
+    const videoId = props.state?.videoId ?? _id;
+    const play = React.useCallback(() => {
+        if (playerHref !== null) {
+            resume(playerHref);
+        } else if (startedElsewhere) {
+            resume({ type: props.type, id: _id, videoId, otherwise: detailsHref });
+        }
+    }, [resume, playerHref, startedElsewhere, props.type, _id, videoId, detailsHref]);
 
     const newVideos = React.useMemo(() => {
         const count = notifications.items?.[_id]?.length ?? 0;
@@ -31,7 +42,7 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
         ].filter(({ value }) => {
             switch (value) {
                 case 'play':
-                    return typeof playerHref === 'string';
+                    return canPlay;
                 case 'details':
                     return typeof detailsHref === 'string';
                 case 'watched':
@@ -45,7 +56,7 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
             ...option,
             label: t(option.label)
         }));
-    }, [_id, removable, props.progress, props.onDismissClick, playerHref, detailsHref, watched]);
+    }, [_id, removable, props.progress, props.onDismissClick, canPlay, detailsHref, watched]);
 
     const optionOnSelect = React.useCallback((event) => {
         if (typeof props.optionOnSelect === 'function') {
@@ -55,10 +66,7 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
         if (!event.nativeEvent.optionSelectPrevented) {
             switch (event.value) {
                 case 'play': {
-                    if (typeof playerHref === 'string') {
-                        resume(playerHref);
-                    }
-
+                    play();
                     break;
                 }
                 case 'details': {
@@ -119,14 +127,12 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
                 }
             }
         }
-    }, [_id, detailsHref, resume, navigateWithOrigin, playerHref, props.optionOnSelect, watched]);
+    }, [_id, detailsHref, play, navigateWithOrigin, props.optionOnSelect, watched]);
 
     const onPlayClick = React.useCallback((event) => {
         event.preventDefault();
-        if (typeof playerHref === 'string') {
-            resume(playerHref);
-        }
-    }, [resume, playerHref]);
+        play();
+    }, [play]);
 
     return (
         <MetaItem
@@ -136,13 +142,17 @@ const LibItem = ({ _id, removable, notifications, watched, detailsVideosFirst, .
             newVideos={newVideos}
             options={options}
             optionOnSelect={optionOnSelect}
-            onPlayClick={typeof playerHref === 'string' && props.progress > 0 ? onPlayClick : null}
+            onPlayClick={canPlay && props.progress > 0 ? onPlayClick : null}
         />
     );
 };
 
 LibItem.propTypes = {
     _id: PropTypes.string,
+    type: PropTypes.string,
+    state: PropTypes.shape({
+        videoId: PropTypes.string
+    }),
     removable: PropTypes.bool,
     progress: PropTypes.number,
     notifications: PropTypes.object,
