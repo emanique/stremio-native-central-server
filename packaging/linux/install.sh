@@ -201,13 +201,8 @@ start_server() {
   done
   curl -fs -o /dev/null http://127.0.0.1:11470/web/ || die "the web player does not answer"
   if [ $first = 1 ]; then
-    # A quarter of the free disk for the cache, between 10 and 200 GB.
-    local free size
-    free=$(df --output=avail -B1 $DATA | tail -1)
-    size=$((free / 4))
-    [ $size -gt 214748364800 ] && size=214748364800
-    [ $size -lt 10737418240 ] && size=10737418240
-    curl -fs -o /dev/null -H 'Content-Type: application/json' -d "{\"cacheSize\":$size,\"proxyStreamsEnabled\":true,\"btMaxConnections\":400}" \
+    # The cache limit stays the server's own: 10 GB.
+    curl -fs -o /dev/null -H 'Content-Type: application/json' -d "{\"proxyStreamsEnabled\":true,\"btMaxConnections\":400}" \
       http://127.0.0.1:11470/settings || warn "the initial settings were not saved; set them in Server Config"
   fi
 }

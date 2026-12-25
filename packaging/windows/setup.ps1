@@ -87,10 +87,8 @@ function Install-Server {
     try { [void](Invoke-WebRequest -UseBasicParsing "$url/settings" -TimeoutSec 5); break } catch { if ($n -ge 60) { throw 'the server did not start' }; Start-Sleep 1 }
   }
   if ($first) {
-    # A quarter of the free disk for the cache, between 10 and 200 GB.
-    $free = (Get-PSDrive ([IO.Path]::GetPathRoot($data).Substring(0, 1))).Free
-    $size = [long][Math]::Min(200GB, [Math]::Max(10GB, $free / 4))
-    $body = @{ cacheSize = $size; proxyStreamsEnabled = $true; btMaxConnections = 400 } | ConvertTo-Json
+    # The cache limit stays the server's own: 10 GB.
+    $body = @{ proxyStreamsEnabled = $true; btMaxConnections = 400 } | ConvertTo-Json
     [void](Invoke-WebRequest -UseBasicParsing -Method Post "$url/settings" -ContentType 'application/json' -Body $body)
   }
 }
