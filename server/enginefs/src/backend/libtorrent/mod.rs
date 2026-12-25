@@ -616,7 +616,8 @@ impl TorrentBackend for LibtorrentBackend {
             TorrentSource::Url(url) => {
                 // Instant Loading Part 1: Check Metadata Cache
                 if let Ok(params) = libtorrent_sys::parse_magnet(&url) {
-                    let info_hash = params.info_hash.to_lowercase();
+                    // `parse_magnet` does not fill in the hash: it is read from the link itself.
+                    let info_hash = magnet_info_hash(&url).unwrap_or_default();
                     let cache_file = self.metadata_path.join(format!("{}.torrent", info_hash));
 
                     if cache_file.exists() {
@@ -812,4 +813,10 @@ impl TorrentBackend for LibtorrentBackend {
     fn set_seeding_enabled(&self, enabled: bool) {
         self.playback.set_seeding_enabled(enabled);
     }
+}
+
+/// The 40 hexadecimal digits of a `magnet:?xt=urn:btih:` link, in lower case.
+fn magnet_info_hash(url: &str) -> Option<String> {
+    let hash = url.split_once("urn:btih:")?.1.split('&').next()?;
+    (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
 }
