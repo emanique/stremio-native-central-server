@@ -73,6 +73,57 @@ async fn latest_version() -> Option<String> {
     Some(version)
 }
 
+/// Whether this installation has an updater next to the program.
+pub fn is_packaged() -> bool {
+    updater_status_file().is_some()
+}
+
+/// The updater is at work. A status left behind by a restart of the machine stops counting.
+fn is_busy(status: &std::path::Path) -> bool {
+    let recent = std::fs::metadata(status)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(8 * 3600)));
+    recent
+        && std::fs::read_to_string(status)
+            .is_ok_and(|s| matches!(s.trim(), "waiting" | "installing"))
+}
+
+/// With automatic updates switched on, asks for each new version. The updater then waits until
+/// nobody has watched for a while, and installs it the same way as the button does.
+pub async fn run_automatic(state: AppState) {
+    let mut looked: Option<Instant> = None;
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let (on, hours) = {
+            let s = state.settings.read().await;
+            (s.auto_update_enabled, s.update_check_interval_hours.max(1))
+        };
+        if !on {
+            looked = None;
+            continue;
+        }
+        let every = Duration::from_secs(hours.saturating_mul(3600));
+        if looked.is_some_and(|at| at.elapsed() < every) {
+            continue;
+        }
+        let Some(status) = updater_status_file() else {
+            continue;
+        };
+        let request = state.config_dir.join("update-request");
+        if request.exists() || is_busy(&status) {
+            continue;
+        }
+        looked = Some(Instant::now());
+        if latest_version()
+            .await
+            .is_some_and(|l| is_newer(&l, crate::VERSION))
+            && let Err(err) = std::fs::write(request, b"auto\n")
+        {
+            tracing::warn!(error = %err, "the automatic update could not be requested");
+        }
+    }
+}
+
 async fn status(State(state): State<AppState>) -> impl IntoResponse {
     let Some(file) = updater_status_file() else {
         return Json(json!({ "supported": false, "current": crate::VERSION }));

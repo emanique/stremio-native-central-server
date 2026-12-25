@@ -86,9 +86,8 @@ const SECTIONS: { title: string, fields: Field[] }[] = [
         title: 'Acesso remoto e actualizações',
         fields: [
             { key: 'remoteHttps', label: 'Endpoint HTTPS (IP)', description: 'IP usado no certificado *.stremio.rocks (o acesso https:12470 das TVs). Mudar só se o IP do servidor mudar.', kind: 'text' },
-            { key: 'autoUpdateEnabled', label: 'Actualizações automáticas', description: 'Bloqueado nesta versão local: uma actualização do GitHub apagaria as alterações locais. O servidor ignora este valor.', kind: 'bool' },
-            { key: 'updateChannel', label: 'Canal de actualizações', description: 'stable ou beta. Só conta se as actualizações automáticas estiverem ligadas.', kind: 'text' },
-            { key: 'updateCheckIntervalHours', label: 'Intervalo de verificação', description: 'De quantas em quantas horas procura actualizações.', kind: 'number', unit: 'h' },
+            { key: 'autoUpdateEnabled', label: 'Actualizações automáticas', description: 'Instala sozinho cada versão nova publicada em github.com/emanique/stremio-native-central-server, depois de 10 minutos sem ninguém a ver. A cache e as definições ficam.', kind: 'bool' },
+            { key: 'updateCheckIntervalHours', label: 'Intervalo de verificação', description: 'De quantas em quantas horas procura uma versão nova, com as actualizações automáticas ligadas.', kind: 'number', unit: 'h' },
         ],
     },
     {
@@ -100,6 +99,9 @@ const SECTIONS: { title: string, fields: Field[] }[] = [
         ],
     },
 ];
+// A server that was not installed from a package cannot update itself.
+const BLOCKED_UPDATES = 'Bloqueado neste servidor: não foi instalado pelo pacote, e uma versão publicada apagaria o que aqui foi alterado.';
+
 const toDisplay = (f: Field, v: any): string => {
     if (v === null || v === undefined) return '';
     if (Array.isArray(v)) return v.join(', ');
@@ -139,6 +141,7 @@ const ServerSettings = ({ base }: { base: string }) => {
     const [drafts, setDrafts] = useState<Record<string, string>>({});
     const [encoders, setEncoders] = useState<string[]>([]);
     const [status, setStatus] = useState<string | null>(null);
+    const [packaged, setPackaged] = useState(false);
     const { core } = useServices();
 
     const load = useCallback(async () => {
@@ -153,6 +156,7 @@ const ServerSettings = ({ base }: { base: string }) => {
 
     useEffect(() => {
         load();
+        fetch(`${base}/package-update`).then((r) => r.json()).then((u) => setPackaged(u.supported === true)).catch(() => {});
         fetch(`${base}/device-info`).then((r) => r.json()).then((d) => setEncoders(d.availableHardwareAccelerations ?? [])).catch(() => {});
     }, [load, base]);
 
@@ -183,6 +187,10 @@ const ServerSettings = ({ base }: { base: string }) => {
                     <Group key={section.title} title={section.title}>
                         {
                             section.fields.map((f) => {
+                                if (!packaged && f.key === 'updateCheckIntervalHours') return null;
+                                if (!packaged && f.key === 'autoUpdateEnabled') {
+                                    return <Row key={f.key} label={f.label} description={BLOCKED_UPDATES} control={'wide'} stackOnPhone={true}><div className={styles['text']}>{'Desligado'}</div></Row>;
+                                }
                                 const v = values[f.key];
                                 const label = f.unit ? `${f.label} (${f.unit})` : f.label;
                                 let control: React.ReactNode = null;

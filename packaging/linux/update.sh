@@ -6,10 +6,12 @@ set -Eeuo pipefail
 main() {
   local repo=emanique/stremio-native-central-server app=/opt/stremio-central-server
   local request=/var/lib/stremio-central-server/config/stremio-server/update-request
-  local out=/run/stremio-central-update latest current name tmp flags i
+  local out=/run/stremio-central-update latest current name tmp flags quiet=1
   mkdir -p $out
   state() { echo "$*" > $out/status; }
   trap 'state "failed: see journalctl -u stremio-central-update"' ERR
+  # An automatic update waits for 10 minutes without anyone watching, as a film may be paused.
+  grep -qx auto $request 2>/dev/null && quiet=20
   rm -f $request
 
   latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" | sed -n 's#.*/tag/v##p')
@@ -19,8 +21,7 @@ main() {
 
   # Nothing is interrupted: a film being watched or a subtitle being made is waited for (6 hours).
   state waiting
-  for i in $(seq 720); do idle && break; sleep 30; done
-  idle || { state "failed: the server was still in use"; return 0; }
+  wait_quiet $quiet || { state "failed: the server was still in use"; return 0; }
 
   state installing
   tmp=$(mktemp -d)
@@ -30,10 +31,27 @@ main() {
   curl -fsSL --retry 5 -o "$tmp/$name.tar.gz.sha256" "$from/$name.tar.gz.sha256"
   (cd "$tmp" && sha256sum --check --quiet "$name.tar.gz.sha256")
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
+  # Someone may have started a film during the download.
+  idle || { state waiting; wait_quiet $quiet || { state "failed: the server was still in use"; return 0; }; state installing; }
+  # An automatic update that was switched off meanwhile is dropped.
+  if [ $quiet != 1 ] && ! curl -fs -m 20 http://127.0.0.1:11470/settings | grep -q '"autoUpdateEnabled":true'; then
+    rm -rf "$tmp" $out/status; return 0
+  fi
   flags=(--no-drivers)
   [ -x $app/subtitles/venv/bin/python ] || flags+=(--no-subtitles)
   bash "$tmp/$name/install.sh" "${flags[@]}"
   rm -rf "$tmp" $out/status
+}
+
+# Up to 6 hours, until the server was idle for $1 checks in a row, 30 seconds apart.
+wait_quiet() {
+  local i calm=0
+  for i in $(seq 720); do
+    if idle; then calm=$((calm + 1)); else calm=0; fi
+    [ $calm -ge "$1" ] && return 0
+    sleep 30
+  done
+  return 1
 }
 
 idle() {
