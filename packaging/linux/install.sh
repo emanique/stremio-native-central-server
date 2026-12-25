@@ -129,15 +129,19 @@ install_files() {
   install -d -o $USR -g $USR -m 750 $DATA
   install -m 644 $APP/$SVC.service /etc/systemd/system/$SVC.service
   # Lets the web player ask for an update; it is done by the system, not by the server.
-  install -m 644 $APP/stremio-central-update.service $APP/stremio-central-update.path /etc/systemd/system/
-  systemctl daemon-reload
-  systemctl enable --quiet --now stremio-central-update.path
+  if [ -f "$PKG/update.sh" ]; then
+    install -m 644 $APP/stremio-central-update.service $APP/stremio-central-update.path /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --quiet --now stremio-central-update.path
+  fi
 }
 
 # FFmpeg is not in the package: it is large and seldom changes, so it is downloaded only when
 # the version installed is another one.
 install_ffmpeg() {
   local dir=$APP/tools/ffmpeg version sha
+  # A package of 1.0.5 or older carries FFmpeg itself.
+  [ -f "$PKG/ffmpeg.env" ] || return 0
   # shellcheck disable=SC1091
   . "$PKG/ffmpeg.env"
   version=$FFMPEG_VERSION sha=$FFMPEG_SHA256_LINUX
