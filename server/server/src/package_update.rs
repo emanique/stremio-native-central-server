@@ -8,7 +8,7 @@ use crate::state::AppState;
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, StatusCode, Uri, header},
     response::IntoResponse,
     routing::get,
 };
@@ -46,11 +46,15 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// A page of another site must not start an update through the browser of someone in this network.
-fn is_from_this_server(headers: &HeaderMap) -> bool {
+fn is_from_this_server(uri: &Uri, headers: &HeaderMap) -> bool {
     let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
     match text(header::ORIGIN) {
         None => true,
-        Some(origin) => origin.split_once("://").map(|(_, host)| host) == text(header::HOST),
+        // HTTP/2, used on the https port, names the server in the address and sends no Host.
+        Some(origin) => {
+            let asked = uri.authority().map(|a| a.as_str()).or_else(|| text(header::HOST));
+            origin.split_once("://").map(|(_, host)| host) == asked
+        }
     }
 }
 
@@ -146,11 +150,11 @@ async fn status(State(state): State<AppState>) -> impl IntoResponse {
     }))
 }
 
-async fn install(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+async fn install(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> impl IntoResponse {
     if updater_status_file().is_none() {
         return (StatusCode::NOT_FOUND, "this installation is not updated from here");
     }
-    if !is_from_this_server(&headers) {
+    if !is_from_this_server(&uri, &headers) {
         return (StatusCode::FORBIDDEN, "open the web player of this server to update it");
     }
     match std::fs::write(state.config_dir.join("update-request"), b"update\n") {
@@ -181,9 +185,17 @@ mod tests {
             }
             h
         };
-        assert!(is_from_this_server(&headers(None)));
-        assert!(is_from_this_server(&headers(Some("http://192.0.2.5:11470"))));
-        assert!(!is_from_this_server(&headers(Some("https://example.com"))));
-        assert!(!is_from_this_server(&headers(Some("null"))));
+        let path: Uri = "/package-update".parse().unwrap();
+        assert!(is_from_this_server(&path, &headers(None)));
+        assert!(is_from_this_server(&path, &headers(Some("http://192.0.2.5:11470"))));
+        assert!(!is_from_this_server(&path, &headers(Some("https://example.com"))));
+        assert!(!is_from_this_server(&path, &headers(Some("null"))));
+        // HTTP/2: no Host header, the server is named in the address.
+        let h2: Uri = "https://server.example:12470/package-update".parse().unwrap();
+        let mut only_origin = HeaderMap::new();
+        only_origin.insert(header::ORIGIN, "https://server.example:12470".parse().unwrap());
+        assert!(is_from_this_server(&h2, &only_origin));
+        only_origin.insert(header::ORIGIN, "https://example.com".parse().unwrap());
+        assert!(!is_from_this_server(&h2, &only_origin));
     }
 }

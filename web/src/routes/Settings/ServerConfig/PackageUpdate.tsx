@@ -26,6 +26,7 @@ const describe = (update: Update) => {
 const PackageUpdate = ({ base }: { base: string }) => {
     const [update, setUpdate] = useState<Update | null>(null);
     const [asking, setAsking] = useState(false);
+    const [refused, setRefused] = useState<string | null>(null);
 
     const refresh = useCallback(async () => {
         const r = await fetch(`${base}/package-update`).catch(() => null);
@@ -40,7 +41,8 @@ const PackageUpdate = ({ base }: { base: string }) => {
 
     const install = useCallback(async () => {
         setAsking(false);
-        await fetch(`${base}/package-update`, { method: 'POST' }).catch(() => null);
+        const r = await fetch(`${base}/package-update`, { method: 'POST' }).catch(() => null);
+        setRefused(r?.ok ? null : `O pedido de atualização não foi aceite (${r ? r.status : 'sem resposta'}).`);
         refresh();
     }, [base, refresh]);
 
@@ -50,7 +52,7 @@ const PackageUpdate = ({ base }: { base: string }) => {
     return (
         <React.Fragment>
             <Group>
-                <Row label={'Atualização'} description={describe(update)}>
+                <Row label={'Atualização'} description={refused ?? describe(update)}>
                     {update.available && !busy && <RowButton label={'Atualizar'} variant={'primary'} onClick={() => setAsking(true)} />}
                 </Row>
             </Group>
