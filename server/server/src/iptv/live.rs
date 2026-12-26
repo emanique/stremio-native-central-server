@@ -333,8 +333,9 @@ async fn open(state: &AppState, channel: &str, viewer: &str, ip: Option<IpAddr>)
                 return Err((StatusCode::NOT_FOUND, "este canal já não está na lista".into()));
             };
             let open: Vec<_> = live.running().into_iter().filter(|s| s.channel.source == source.id).collect();
-            if limit > 0 && open.len() >= limit {
-                let same_person = |s: &&Arc<Session>| ip.is_some() && s.watching().iter().all(|(_, other)| *other == ip);
+            let same_person = |s: &&Arc<Session>| ip.is_some() && s.watching().iter().all(|(_, other)| *other == ip);
+            // Without a limit from the provider or the person, it may be one: changing channel closes the last.
+            if (limit > 0 && open.len() >= limit) || (limit == 0 && open.iter().any(|s| same_person(&s))) {
                 let empty = open.iter().filter(|s| s.watching().is_empty()).max_by_key(|s| s.idle());
                 if let Some(session) = empty.or_else(|| open.iter().filter(same_person).max_by_key(|s| s.started.elapsed())) {
                     let players = session.watching().into_iter().map(|(id, _)| (id, Instant::now()));
