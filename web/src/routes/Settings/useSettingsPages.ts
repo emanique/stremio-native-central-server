@@ -66,6 +66,7 @@ const useSettingsPages = () => {
                     { id: PAGES.SERVER_DASHBOARD, icon: 'grid', label: 'Dashboard', scope: null },
                     { id: PAGES.SERVER_CACHE, icon: 'list', label: 'Cache Config', scope: null },
                     { id: PAGES.SERVER_SETTINGS, icon: 'settings', label: 'Server settings', scope: null },
+                    { id: PAGES.SERVER_IPTV, icon: 'tv', label: 'IPTV', scope: null },
                 ],
             },
             {

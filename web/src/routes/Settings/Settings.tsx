@@ -216,6 +216,7 @@ const Settings = () => {
                 {page.id === PAGES.SERVER_DASHBOARD && <ServerConfig mode={'dashboard'} profile={profile} streamingServer={streamingServer} />}
                 {page.id === PAGES.SERVER_CACHE && <ServerConfig mode={'cache'} profile={profile} streamingServer={streamingServer} />}
                 {page.id === PAGES.SERVER_SETTINGS && <ServerConfig mode={'settings'} profile={profile} streamingServer={streamingServer} />}
+                {page.id === PAGES.SERVER_IPTV && <ServerConfig mode={'iptv'} profile={profile} streamingServer={streamingServer} />}
                 {page.id === PAGES.ACCOUNT && <Account profile={profile} dataExport={dataExport} />}
                 {page.id === PAGES.SHORTCUTS && <Shortcuts />}
                 {page.id === PAGES.HELP && <Help streamingServer={streamingServer} />}

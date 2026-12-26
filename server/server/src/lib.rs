@@ -56,6 +56,7 @@ mod central_subs;
 mod diagnostics;
 mod ffmpeg_setup;
 mod https;
+mod iptv;
 mod local_addon;
 mod myplaylist;
 mod resume;
@@ -489,6 +490,7 @@ async fn run_inner(
     state.base_url = base_url.clone();
     state.http_addr = public_http_addr;
     state.update_install_exit_enabled = cfg.enable_update_exit;
+    state.iptv = Arc::new(iptv::Iptv::new(&config_dir, cfg.enable_local_addon_scan));
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
@@ -510,6 +512,9 @@ async fn run_inner(
         background_tasks.push(cache_cleaner::start(Arc::new(state.clone())));
         central_subs::start_worker(state.clone());
     central_subs::start_live_reaper();
+    }
+    if cfg.enable_local_addon_scan {
+        background_tasks.push(tokio::spawn(iptv::Iptv::run(state.clone())));
     }
     if cfg.enable_memory_sampler {
         background_tasks.push(diagnostics::start_memory_sampler(state.clone()));
@@ -842,6 +847,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/nzb", routes::nzb::router())
         .nest("/local-addon", local_addon::get_router())
         .nest("/myplaylist", myplaylist::get_router())
+        .nest("/iptv", iptv::router(&state))
         .nest("/cache", cache_admin::get_router().merge(central_subs::cache_routes()))
         .nest("/central-subtitles", central_subs::addon_router())
         .nest("/central-live", central_subs::live_router())

@@ -455,41 +455,42 @@ pub fn update_profile<E: Env + 'static>(
             _ => Effects::none().unchanged(),
         },
         Msg::Internal(Internal::StreamingServerAddonResult(transport_url, Ok(manifest))) => {
-            if profile
+            // The one of this server changes in place when the server offers something else, as the
+            // groups of the IPTV list.
+            let place = profile
                 .addons
                 .iter()
-                .any(|addon| addon.transport_url == *transport_url)
-            {
+                .position(|addon| addon.transport_url == *transport_url);
+            if place.is_some_and(|place| profile.addons[place].manifest == *manifest) {
                 return Effects::none().unchanged();
             }
+            let give = |addons: &mut Vec<Descriptor>| {
+                let addon = Descriptor {
+                    manifest: manifest.to_owned(),
+                    transport_url: transport_url.to_owned(),
+                    flags: Default::default(),
+                };
+                if let Some(place) = place {
+                    addons[place] = addon;
+                } else {
+                    // The same add-on from the server used before is replaced by this server's.
+                    addons.retain(|addon| addon.manifest.id != manifest.id);
+                    addons.push(addon);
+                }
+            };
             // The server add-on (MyPlaylist) is shared by every profile of the account. A
             // profile that cannot manage add-ons still gets it, kept on this device only,
             // and so is the add-on of a server that only this device can reach.
             if profile.auth.is_some()
                 && (!can_manage_addons(profile) || is_device_server_addon(transport_url))
             {
-                profile
-                    .addons
-                    .retain(|addon| addon.manifest.id != manifest.id);
-                profile.addons.push(Descriptor {
-                    manifest: manifest.to_owned(),
-                    transport_url: transport_url.to_owned(),
-                    flags: Default::default(),
-                });
+                give(&mut profile.addons);
                 return Effects::msg(Msg::Internal(Internal::ProfileChanged));
             }
             if profile.addons_locked {
                 return Effects::none().unchanged();
             }
-            // The same add-on from the server used before is replaced by this server's.
-            profile
-                .addons
-                .retain(|addon| addon.manifest.id != manifest.id);
-            profile.addons.push(Descriptor {
-                manifest: manifest.to_owned(),
-                transport_url: transport_url.to_owned(),
-                flags: Default::default(),
-            });
+            give(&mut profile.addons);
             let push_to_api_effects = match profile.auth_key() {
                 Some(auth_key) => {
                     let server_addons = profile

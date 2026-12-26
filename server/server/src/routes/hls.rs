@@ -74,6 +74,9 @@ pub async fn probe_by_url(
     let Some(media_url) = params.media_url.or(params.url) else {
         return (StatusCode::BAD_REQUEST, "Missing mediaURL").into_response();
     };
+    if let Some(channel) = crate::iptv::probe_for_web_player(&state, &media_url) {
+        return channel;
+    }
     let media_url = normalize_media_url(&media_url, &state.base_url);
     let (info_hash, requested_idx) = match compat::parse_media_url(&media_url) {
         Ok(parts) => parts,
@@ -140,6 +143,9 @@ pub async fn master_playlist_by_url(
     let Some(media_url) = params.media_url else {
         return (StatusCode::BAD_REQUEST, "Missing mediaURL").into_response();
     };
+    if let Some(channel) = crate::iptv::for_web_player(&state, &media_url) {
+        return channel;
+    }
     let media_url = normalize_media_url(&media_url, &state.base_url);
     let (info_hash, requested_idx) = match compat::parse_media_url(&media_url) {
         Ok(parts) => parts,

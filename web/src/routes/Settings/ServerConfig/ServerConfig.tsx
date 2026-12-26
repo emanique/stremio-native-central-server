@@ -6,11 +6,12 @@ import { MultiselectMenu } from 'stremio/components';
 import { Group, Row, RowButton } from '../components';
 import useStreamingOptions from '../Streaming/useStreamingOptions';
 import ServerSettings from './ServerSettings';
+import IptvConfig from './IptvConfig';
 import PackageUpdate from './PackageUpdate';
 import styles from './ServerConfig.less';
 
 type Props = {
-    mode: 'dashboard' | 'cache' | 'settings',
+    mode: 'dashboard' | 'cache' | 'settings' | 'iptv',
     profile: Profile,
     streamingServer: StreamingServer,
 };
@@ -279,6 +280,15 @@ const ServerConfig = ({ mode, profile, streamingServer }: Props) => {
             <React.Fragment>
                 {header}
                 <ServerSettings base={base} />
+            </React.Fragment>
+        );
+    }
+
+    if (mode === 'iptv') {
+        return (
+            <React.Fragment>
+                {header}
+                <IptvConfig base={base} />
             </React.Fragment>
         );
     }

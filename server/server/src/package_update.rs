@@ -46,7 +46,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// A page of another site must not start an update through the browser of someone in this network.
-fn is_from_this_server(uri: &Uri, headers: &HeaderMap) -> bool {
+pub(crate) fn is_from_this_server(uri: &Uri, headers: &HeaderMap) -> bool {
     let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
     match text(header::ORIGIN) {
         None => true,

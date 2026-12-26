@@ -711,10 +711,11 @@ impl<E: Env + 'static> UpdateWithCtx<E> for StreamingServer {
 /// Path, relative to the streaming server url, of the add-on the server provides.
 pub const SERVER_ADDON_MANIFEST_PATH: [&str; 2] = ["myplaylist", "manifest.json"];
 
-/// Every add-on the streaming server provides: MyPlaylist and Central Subtitle.
-pub const SERVER_ADDON_MANIFEST_PATHS: [[&str; 2]; 2] = [
+/// Every add-on the streaming server provides: MyPlaylist, Central Subtitle and IPTV.
+pub const SERVER_ADDON_MANIFEST_PATHS: [[&str; 2]; 3] = [
     SERVER_ADDON_MANIFEST_PATH,
     ["central-subtitles", "manifest.json"],
+    ["iptv", "manifest.json"],
 ];
 
 /// Fetch the manifest of the add-on served by the streaming server, if it has one.

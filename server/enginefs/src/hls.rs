@@ -248,7 +248,7 @@ impl HlsEngine {
 
         let re_duration = Regex::new(r"Duration: (\d{2}):(\d{2}):(\d{2}(\.\d+)?)")?;
         let re_input = Regex::new(r"Input #0, ([^,]+),")?;
-        let re_stream = Regex::new(r"Stream #\d+:(\d+)(?:\(([^)]+)\))?: (Video|Audio): ([^,]+)")?;
+        let re_stream = Regex::new(r"Stream #\d+:(\d+)(?:\[0x[0-9a-fA-F]+\])?(?:\(([^)]+)\))?: (Video|Audio): ([^,]+)")?;
         let re_dim = Regex::new(r"(\d{3,4})x(\d{3,4})")?;
         let re_fps = Regex::new(r"(\d+(\.\d+)?) fps")?;
         let re_bitrate = Regex::new(r"(\d+) kb/s")?;

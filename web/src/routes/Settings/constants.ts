@@ -8,6 +8,7 @@ const PAGES = {
     SERVER_DASHBOARD: 'server-dashboard',
     SERVER_CACHE: 'server-cache',
     SERVER_SETTINGS: 'server-settings',
+    SERVER_IPTV: 'server-iptv',
     PROFILES: 'manage-profiles',
     ACCOUNT: 'account',
     SHORTCUTS: 'shortcuts',

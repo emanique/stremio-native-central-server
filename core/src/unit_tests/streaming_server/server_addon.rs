@@ -157,6 +157,29 @@ fn server_addon_from_a_previous_server_is_replaced() {
 }
 
 #[test]
+fn server_addon_changes_in_place_when_the_server_offers_something_else() {
+    let _env_mutex = TestEnv::reset().expect("Should have exclusive lock to TestEnv");
+    let other = addon_fixture("https://other_addon");
+    let before = Descriptor {
+        manifest: Manifest {
+            description: Some("before".to_owned()),
+            ..server_addon_manifest()
+        },
+        ..addon_fixture(SERVER_ADDON_URL)
+    };
+    let addons = reload_with_addons(vec![before, other]);
+    assert_eq!(
+        addons
+            .iter()
+            .map(|addon| addon.transport_url.as_str())
+            .collect::<Vec<_>>(),
+        vec![SERVER_ADDON_URL, "https://other_addon/"],
+        "no add-on leaves or moves"
+    );
+    assert_eq!(addons[0].manifest, server_addon_manifest());
+}
+
+#[test]
 fn server_addon_is_given_to_the_next_account() {
     let _env_mutex = TestEnv::reset().expect("Should have exclusive lock to TestEnv");
     *FETCH_HANDLER.write().unwrap() = Box::new(fetch_handler);
