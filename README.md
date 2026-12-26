@@ -27,6 +27,7 @@
 | --- | --- |
 | 🌐 **Web player** | Opens in any browser of the network, always on the server it came from |
 | 🎞️ **MyPlaylist** | The films the server keeps appear as a catalogue in every account and profile |
+| 📡 **IPTV** | The channels and guide of your own M3U list (link or file) or Xtream account, set in Server Config; the players only ever talk to this server |
 | 🔄 **Conversion** | Turns the video into a format the screen can play, on the graphics card when there is one |
 | 💬 **Portuguese subtitles** | Made from English films, for the whole film or live while you watch |
 | 📊 **Server Config** | Dashboard, cache, uploads of films and subtitles, and every setting, from the web player or the apps |
