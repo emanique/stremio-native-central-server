@@ -11,17 +11,27 @@ import styles from './ServerConfig.less';
 type Props = { base: string };
 
 type Form = {
-    id: string, name: string, kind: 'm3u' | 'xtream', url: string, username: string, password: string,
+    id: string, name: string, kind: 'm3u' | 'xtream', isFile: boolean, url: string, list: string, fileName: string, username: string, password: string,
     epgUrl: string, userAgent: string, maxConnections: string, insecureTls: boolean, clearGuideAddress: boolean,
     hasGuideAddress: boolean,
 };
 
 const EMPTY: Form = {
-    id: '', name: '', kind: 'm3u', url: '', username: '', password: '', epgUrl: '', userAgent: '',
+    id: '', name: '', kind: 'm3u', isFile: false, url: '', list: '', fileName: '', username: '', password: '', epgUrl: '', userAgent: '',
     maxConnections: '', insecureTls: false, clearGuideAddress: false, hasGuideAddress: false,
 };
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// Older lists are often not in UTF-8.
+const readText = async (file: File) => {
+    const bytes = await file.arrayBuffer();
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (_e) {
+        return new TextDecoder('windows-1252').decode(bytes);
+    }
+};
 
 const date = (seconds: number) => new Date(seconds * 1000).toLocaleString('pt', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -39,6 +49,7 @@ const IptvConfig = ({ base }: Props) => {
     const [renaming, setRenaming] = useState<{ id: string, name: string, original: string } | null>(null);
     const wasReading = useRef(false);
     const asked = useRef(0);
+    const fileInput = useRef<HTMLInputElement>(null);
 
     const get = useCallback((path: string) => fetch(`${base}/iptv/manage/${path}`).then((r) => r.ok ? r.json() : Promise.reject(r.status === 404 ? 'este servidor não tem IPTV' : r.statusText)), [base]);
 
@@ -101,12 +112,28 @@ const IptvConfig = ({ base }: Props) => {
         if (changesGroups) reloadAddon();
     }, [post, loadState, loadChannels, reloadAddon]);
 
+    const saved = form !== null && form.id !== '' ? state?.sources.find((s: any) => s.id === form.id) : undefined;
+    const kept = saved && saved.kind === form?.kind && saved.isFile === form?.isFile ? 'Fica como está' : null;
+
+    const pickFile = async (file?: File) => {
+        if (!file) return;
+        try {
+            const list = await readText(file);
+            setForm((old) => old && { ...old, list, fileName: file.name });
+            setError(null);
+        } catch (_e) {
+            setError('Não foi possível ler o ficheiro.');
+        }
+    };
+
     const save = async () => {
         if (form === null) return;
         setBusy(true);
         try {
-            const { maxConnections, hasGuideAddress: _known, ...rest } = form;
-            await post('source', { ...rest, maxConnections: Math.max(0, parseInt(maxConnections, 10) || 0), utcOffset: -new Date().getTimezoneOffset() });
+            const { maxConnections, hasGuideAddress: _known, isFile, fileName: _name, ...rest } = form;
+            const isUpload = rest.kind === 'm3u' && isFile;
+            if (isUpload && rest.list === '' && !kept) throw 'Escolha o ficheiro M3U.';
+            await post('source', { ...rest, isFile: isUpload, url: isUpload ? '' : rest.url, list: isUpload ? rest.list : '', maxConnections: Math.max(0, parseInt(maxConnections, 10) || 0), utcOffset: -new Date().getTimezoneOffset() });
             wasReading.current = true;
             setForm(null);
             setError(null);
@@ -118,7 +145,7 @@ const IptvConfig = ({ base }: Props) => {
     };
 
     const edit = (s: any) => setForm({
-        ...EMPTY, id: s.id, name: s.name, kind: s.kind, userAgent: s.userAgent, insecureTls: s.insecureTls,
+        ...EMPTY, id: s.id, name: s.name, kind: s.kind, isFile: s.isFile === true, userAgent: s.userAgent, insecureTls: s.insecureTls,
         maxConnections: s.maxConnections > 0 ? String(s.maxConnections) : '', hasGuideAddress: s.hasGuideAddress,
     });
 
@@ -129,7 +156,7 @@ const IptvConfig = ({ base }: Props) => {
     };
 
     const describe = (s: any) => {
-        const parts = [s.kind === 'xtream' ? 'Xtream' : 'M3U'];
+        const parts = [s.kind === 'xtream' ? 'Xtream' : s.isFile ? 'Ficheiro M3U' : 'M3U'];
         if (s.isReading) parts.push('a ler a lista e o guia...');
         if (s.updated) {
             parts.push(count(s.channels, 'canal', 'canais'), `${s.withGuide} com guia`, `lida em ${date(s.updated)}`);
@@ -153,7 +180,6 @@ const IptvConfig = ({ base }: Props) => {
             onChange={(e) => { const { value } = e.target; setForm((old) => old && { ...old, [key]: value }); }}
         />
     );
-    const kept = form !== null && form.id !== '' && state?.sources.find((s: any) => s.id === form.id)?.kind === form.kind ? 'Fica como está' : null;
     const sources: any[] = state?.sources ?? [];
     const groups: any[] = state?.groups ?? [];
     const watching: any[] = state?.watching ?? [];
@@ -161,7 +187,7 @@ const IptvConfig = ({ base }: Props) => {
     return (
         <React.Fragment>
             <Group title={'Listas'}>
-                {sources.length === 0 && form === null && <Row label={'Ainda não há nenhuma lista'} description={'Junte um link M3U ou uma conta Xtream. O addon IPTV aparece depois em todas as contas ligadas a este servidor.'} />}
+                {sources.length === 0 && form === null && <Row label={'Ainda não há nenhuma lista'} description={'Junte um link ou ficheiro M3U, ou uma conta Xtream. O addon IPTV aparece depois em todas as contas ligadas a este servidor.'} />}
                 {sources.map((s) => (
                     <Row key={s.id} label={s.name} description={describe(s)} stackOnPhone={true}>
                         <div className={styles['actions']}>
@@ -186,12 +212,20 @@ const IptvConfig = ({ base }: Props) => {
                     <Group title={form.id ? 'Mudar lista' : 'Nova lista'}>
                         <Row label={'Tipo'}>
                             <div className={styles['actions']}>
-                                <RowButton label={'Link M3U'} variant={form.kind === 'm3u' ? 'primary' : undefined} onClick={() => setForm({ ...form, kind: 'm3u' })} />
-                                <RowButton label={'Conta Xtream'} variant={form.kind === 'xtream' ? 'primary' : undefined} onClick={() => setForm({ ...form, kind: 'xtream' })} />
+                                <RowButton label={'Link M3U'} variant={form.kind === 'm3u' && !form.isFile ? 'primary' : undefined} onClick={() => setForm({ ...form, kind: 'm3u', isFile: false })} />
+                                <RowButton label={'Ficheiro M3U'} variant={form.isFile ? 'primary' : undefined} onClick={() => setForm({ ...form, kind: 'm3u', isFile: true })} />
+                                <RowButton label={'Conta Xtream'} variant={form.kind === 'xtream' ? 'primary' : undefined} onClick={() => setForm({ ...form, kind: 'xtream', isFile: false })} />
                             </div>
                         </Row>
                         <Row label={'Nome'} control={'wide'}>{input('name', 'Lista 1')}</Row>
-                        <Row label={form.kind === 'xtream' ? 'Endereço do servidor' : 'Link da lista'} description={'http ou https. Fica só neste servidor: nenhum leitor o recebe.'} control={'wide'}>{input('url', kept ?? (form.kind === 'xtream' ? 'http://servidor:porta' : 'http://.../lista.m3u'))}</Row>
+                        {form.isFile ?
+                            <Row label={'Ficheiro da lista'} description={form.fileName || (kept ? 'Fica o que já está no servidor. Escolha outro para o trocar.' : 'Um ficheiro .m3u ou .m3u8. Fica só neste servidor: nenhum leitor o recebe. Quando o fornecedor mudar os canais, carregue-o outra vez.')} stackOnPhone={true}>
+                                <RowButton label={form.fileName ? 'Escolher outro' : 'Escolher ficheiro'} onClick={() => fileInput.current?.click()} />
+                                <input ref={fileInput} type={'file'} accept={'.m3u,.m3u8,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl'} hidden={true} onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
+                            </Row>
+                            :
+                            <Row label={form.kind === 'xtream' ? 'Endereço do servidor' : 'Link da lista'} description={'http ou https. Fica só neste servidor: nenhum leitor o recebe.'} control={'wide'}>{input('url', kept ?? (form.kind === 'xtream' ? 'http://servidor:porta' : 'http://.../lista.m3u'))}</Row>
+                        }
                         {form.kind === 'xtream' && <Row label={'Utilizador'} control={'wide'}>{input('username', kept ?? '')}</Row>}
                         {form.kind === 'xtream' && <Row label={'Palavra-passe'} control={'wide'}>{input('password', kept ?? '', 'password')}</Row>}
                         <Row label={'Guia de programas (EPG)'} description={'Só é preciso se a lista não trouxer o seu. Endereço XMLTV, também em .gz.'} control={'wide'}>{input('epgUrl', form.hasGuideAddress ? 'Fica como está' : 'O da lista')}</Row>

@@ -10,7 +10,7 @@ mod live;
 use crate::state::AppState;
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, Path, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -48,6 +48,8 @@ pub struct Source {
     /// "m3u" or "xtream".
     kind: String,
     url: String,
+    /// Name, on this server, of the list the person uploaded instead of giving its address.
+    file: String,
     username: String,
     password: String,
     /// Takes the place of the guide the list names.
@@ -269,7 +271,22 @@ impl Iptv {
         Ok(())
     }
 
+    fn uploaded(&self, source: &Source) -> Option<PathBuf> {
+        (!source.file.is_empty()).then(|| self.dir.join(&source.file))
+    }
+
+    /// Removes the uploaded lists of a source, except `keep`.
+    fn forget_uploads(&self, source: &str, keep: &str) {
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&format!("file-{source}-")) && name != keep {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
     fn forget_files(&self, source: &str) {
+        self.forget_uploads(source, "");
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with(&format!("guide-{source}-")) || name == format!("list-{source}.json") {
@@ -312,7 +329,7 @@ async fn refresh(state: AppState, source: Source) {
         entry.is_reading = true;
         entry.tried = Some(Instant::now());
     }
-    let result = lists::load(&source).await;
+    let result = lists::load(&source, iptv.uploaded(&source).as_deref()).await;
     // The person may have changed or removed the list meanwhile.
     let current = iptv.config.read().await.sources.iter().find(|s| s.id == source.id).cloned();
     if current.as_ref() != Some(&source) {
@@ -365,7 +382,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let manage = Router::new()
         .route("/state", get(manage_state))
         .route("/channels", get(manage_channels).post(change_channels))
-        .route("/source", post(save_source))
+        .route("/source", post(save_source).layer(DefaultBodyLimit::max(lists::LARGEST_LIST)))
         .route("/source/delete", post(delete_source))
         .route("/refresh", post(refresh_all))
         .route("/group", post(change_group))
@@ -641,6 +658,7 @@ async fn manage_state(State(state): State<AppState>) -> Json<Value> {
                 "id": s.id,
                 "name": s.name,
                 "kind": s.kind,
+                "isFile": !s.file.is_empty(),
                 "hasGuideAddress": !s.epg_url.is_empty(),
                 "userAgent": s.user_agent,
                 "insecureTls": s.insecure_tls,
@@ -738,11 +756,15 @@ struct SourceForm {
     utc_offset: Option<i32>,
     /// Goes back to the guide the list names.
     clear_guide_address: bool,
+    is_file: bool,
+    /// The text of an M3U file; empty keeps the one already here.
+    list: String,
 }
 
 async fn save_source(State(state): State<AppState>, Json(form): Json<SourceForm>) -> Answer {
     let iptv = &state.iptv;
     let mut source = form.source;
+    source.file.clear();
     for text in [&mut source.name, &mut source.url, &mut source.username, &mut source.epg_url, &mut source.user_agent] {
         *text = text.trim().to_string();
     }
@@ -756,6 +778,9 @@ async fn save_source(State(state): State<AppState>, Json(form): Json<SourceForm>
         Some(at) => {
             let old = &config.sources[at];
             let is_same_kind = old.kind == source.kind;
+            if is_same_kind && form.is_file && form.list.is_empty() {
+                source.file.clone_from(&old.file);
+            }
             for (new, old) in [(&mut source.url, &old.url), (&mut source.username, &old.username), (&mut source.password, &old.password)] {
                 if new.is_empty() && is_same_kind {
                     new.clone_from(old);
@@ -773,7 +798,15 @@ async fn save_source(State(state): State<AppState>, Json(form): Json<SourceForm>
     if source.name.is_empty() {
         source.name = format!("Lista {}", old.unwrap_or(config.sources.len()) + 1);
     }
+    if source.kind == "m3u" && form.is_file && !form.list.is_empty() {
+        lists::read_file(&source, &form.list).map_err(|e| bad(e.to_string()))?;
+        source.url.clear();
+        source.file = format!("file-{}-{}.m3u", source.id, &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    }
     lists::check(&source).map_err(|e| bad(e.to_string()))?;
+    if let Some(file) = iptv.uploaded(&source).filter(|_| form.is_file && !form.list.is_empty()) {
+        write_private(&file, form.list.into_bytes()).await.map_err(not_saved)?;
+    }
     let mut next = config.clone();
     match old {
         Some(at) => next.sources[at] = source.clone(),
@@ -783,6 +816,7 @@ async fn save_source(State(state): State<AppState>, Json(form): Json<SourceForm>
     iptv.save(&next).await.map_err(not_saved)?;
     *config = next;
     drop(config);
+    iptv.forget_uploads(&source.id, &source.file);
     iptv.live.close_unless(|c| c.source != source.id);
     let id = source.id.clone();
     iptv.read.write().await.entry(id.clone()).or_default().error = None;

@@ -5,13 +5,14 @@ use anyhow::{Context, anyhow, bail};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Duration;
 use url::Url;
 
 const DEFAULT_USER_AGENT: &str = "VLC/3.0.21 LibVLC/3.0.21";
 /// A provider with many channels takes long to write the list.
 pub const SLOWEST_LIST: Duration = Duration::from_secs(90);
-const LARGEST_LIST: usize = 256 * 1024 * 1024;
+pub const LARGEST_LIST: usize = 256 * 1024 * 1024;
 /// Films and episodes that some lists mix with the channels.
 const FILES: &[&str] = &["mp4", "mkv", "avi", "mov", "wmv", "m4v", "mpg", "mpeg", "flv", "webm", "mp3"];
 
@@ -140,7 +141,9 @@ fn text(value: &Value) -> Option<String> {
 
 /// Whether what the person wrote is enough to ask the provider.
 pub fn check(source: &Source) -> anyhow::Result<()> {
-    web_url(&source.url)?;
+    if source.file.is_empty() {
+        web_url(&source.url)?;
+    }
     if !source.epg_url.is_empty() {
         web_url(&source.epg_url).context("guia")?;
     }
@@ -217,7 +220,12 @@ fn xtream_channels(source: &Source, account: &Account, categories: &Value, strea
     Ok(Loaded { channels, ..Loaded::default() })
 }
 
-pub async fn load(source: &Source) -> anyhow::Result<Loaded> {
+/// `file` is the list the person uploaded, for a source without an address.
+pub async fn load(source: &Source, file: Option<&Path>) -> anyhow::Result<Loaded> {
+    if let Some(file) = file {
+        let bytes = tokio::fs::read(file).await.context("o ficheiro da lista já não está no servidor: carregue-o outra vez")?;
+        return read_file(source, &String::from_utf8_lossy(&bytes));
+    }
     let client = client(source, SLOWEST_LIST).map_err(plain_error)?;
     if source.kind == "xtream" {
         let account = Account::new(&source.url, &source.username, &source.password)?;
@@ -238,7 +246,7 @@ pub async fn load(source: &Source) -> anyhow::Result<Loaded> {
     while let Some(chunk) = response.chunk().await.map_err(plain_error)? {
         bytes.extend_from_slice(&chunk);
         // The link may be one channel, that never ends.
-        if kind.starts_with("video/") || (bytes.len() > 188 && bytes[0] == 0x47 && bytes[188] == 0x47) {
+        if (kind.starts_with("video/") && !kind.contains("mpegurl")) || (bytes.len() > 188 && bytes[0] == 0x47 && bytes[188] == 0x47) {
             return Ok(single(source, &url));
         }
         if bytes.len() > LARGEST_LIST {
@@ -246,13 +254,30 @@ pub async fn load(source: &Source) -> anyhow::Result<Loaded> {
         }
     }
     let list = String::from_utf8_lossy(&bytes);
-    if list.contains("#EXT-X-") {
+    if is_one_channel(&list) {
         return Ok(single(source, &url));
     }
     if !list.contains("#EXTINF") {
         bail!("o endereço não devolveu uma lista M3U");
     }
-    Ok(parse_m3u(source, &base, &list))
+    Ok(parse_m3u(source, Some(&base), &list))
+}
+
+/// An HLS playlist is one channel. Lists of channels may have other `#EXT-X-` tags of their own.
+fn is_one_channel(list: &str) -> bool {
+    ["#EXT-X-TARGETDURATION", "#EXT-X-STREAM-INF", "#EXT-X-MEDIA-SEQUENCE"].iter().any(|tag| list.contains(tag))
+}
+
+/// The channels of an uploaded list. Without the address it came from, only full addresses count.
+pub fn read_file(source: &Source, list: &str) -> anyhow::Result<Loaded> {
+    if is_one_channel(list) {
+        bail!("o ficheiro é de um só canal, não uma lista de canais");
+    }
+    let loaded = parse_m3u(source, None, list);
+    if loaded.channels.is_empty() {
+        bail!(if loaded.files > 0 { "o ficheiro só tem filmes e episódios" } else { "o ficheiro não é uma lista M3U com canais" });
+    }
+    Ok(loaded)
 }
 
 fn single(source: &Source, url: &Url) -> Loaded {
@@ -290,7 +315,8 @@ fn attributes(line: &str) -> (HashMap<String, String>, String) {
     }
 }
 
-pub fn parse_m3u(source: &Source, base: &Url, list: &str) -> Loaded {
+pub fn parse_m3u(source: &Source, base: Option<&Url>, list: &str) -> Loaded {
+    let full = |address: &str| Url::options().base_url(base).parse(address.trim());
     let mut loaded = Loaded::default();
     let mut seen = HashMap::new();
     let (mut info, mut name) = (HashMap::new(), String::new());
@@ -300,7 +326,7 @@ pub fn parse_m3u(source: &Source, base: &Url, list: &str) -> Loaded {
             let (header, _) = attributes(rest);
             for key in ["url-tvg", "x-tvg-url", "tvg-url"] {
                 for url in header.get(key).into_iter().flat_map(|v| v.split(',')) {
-                    if let Ok(url) = base.join(url.trim())
+                    if let Ok(url) = full(url)
                         && !loaded.epg_urls.contains(&url.to_string())
                     {
                         loaded.epg_urls.push(url.to_string());
@@ -331,7 +357,7 @@ pub fn parse_m3u(source: &Source, base: &Url, list: &str) -> Loaded {
             let get = |key: &str| info.get(key).cloned().filter(|v| !v.is_empty());
             let title = Some(std::mem::take(&mut name)).filter(|n| !n.is_empty()).or_else(|| get("tvg-name"));
             let (group, agent, referrer) = (group.take(), agent.take(), referrer.take());
-            let Some(url) = base.join(address.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { continue };
+            let Some(url) = full(address).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { continue };
             let extension = url.path().rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|(_, e)| e.to_lowercase());
             let is_file = extension.is_some_and(|e| FILES.contains(&e.as_str()));
             if is_file || ["/movie/", "/series/"].iter().any(|p| url.path().contains(p)) {
@@ -375,7 +401,7 @@ mod tests {
             #EXTINF:-1,Canal Dois\n#EXTGRP:Desporto\n/dois/index.m3u8|Referer=http%3A%2F%2Fx.example\n\
             #EXTINF:-1,Um filme\nhttp://tv.example/movie/a/b/9.mkv\n\
             #EXTINF:-1,Local\nfile:///etc/passwd\n";
-        let loaded = parse_m3u(&source(), &Url::parse("http://tv.example/list.m3u").unwrap(), list);
+        let loaded = parse_m3u(&source(), Some(&Url::parse("http://tv.example/list.m3u").unwrap()), list);
         assert_eq!(loaded.epg_urls, ["http://epg.example/guide.xml.gz"]);
         assert_eq!((loaded.channels.len(), loaded.files), (2, 1));
         let [one, two] = &loaded.channels[..] else { panic!() };
@@ -387,11 +413,24 @@ mod tests {
     }
 
     #[test]
+    fn tells_a_list_from_the_playlist_of_one_channel() {
+        let list = "#EXTM3U x-tvg-url=\"http://epg.example/g.xml\"\n#EXT-X-SESSION-DATA:DATA-ID=\"a\",VALUE=\"b\"\n\
+            #EXTINF:-1,Um\nhttps://tv.example/a/1\n#EXTINF:-1,Filme\nhttps://tv.example/a/2.mp4\n#EXTINF:-1,Dois\n/a/3\n";
+        assert!(!is_one_channel(list));
+        assert!(is_one_channel("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n1.ts\n"));
+        assert!(is_one_channel("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n"));
+        let loaded = read_file(&source(), list).unwrap();
+        assert_eq!((loaded.channels.len(), loaded.files, loaded.epg_urls.len()), (1, 1, 1));
+        assert!(read_file(&source(), "#EXTM3U\n#EXTINF:-1,Filme\nhttps://tv.example/2.mp4\n").is_err());
+        assert!(read_file(&source(), "<html></html>").is_err());
+    }
+
+    #[test]
     fn ids_stay_when_the_address_changes() {
         let ids = |address: &str| -> Vec<String> {
             let list = format!("#EXTM3U\n#EXTINF:-1,Um\n{address}\n#EXTINF:-1,Um\n{address}\n");
             let base = Url::parse("http://tv.example/").unwrap();
-            parse_m3u(&source(), &base, &list).channels.into_iter().map(|c| c.id).collect()
+            parse_m3u(&source(), Some(&base), &list).channels.into_iter().map(|c| c.id).collect()
         };
         assert_eq!(ids("http://a.example/1.ts"), ids("http://b.example/2.ts"));
         assert_ne!(ids("http://a.example/1.ts")[0], ids("http://a.example/1.ts")[1]);
