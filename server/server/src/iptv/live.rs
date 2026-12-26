@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,17 +30,25 @@ use tokio::io::AsyncBufReadExt;
 use url::Url;
 
 const PLAYLIST: &str = "application/vnd.apple.mpegurl";
-/// A player asks for the playlist every few seconds. After this long it is no longer there.
-const VIEWER_GONE: Duration = Duration::from_secs(12);
-/// Coming back to a channel within this time finds it still running.
-const KEEP: Duration = Duration::from_secs(30);
+/// A player asks for the playlist about once for each piece, however much it has stored. After this
+/// long, or three pieces if they are long, it is no longer there. When nobody is, the channel closes.
+const GONE: Duration = Duration::from_secs(8);
 const FIRST_PIECES: Duration = Duration::from_secs(25);
+/// Seconds of the channel to have before a player begins, unless the provider only sends them as they
+/// happen: then it begins after `PATIENCE`.
+const HEAD_START: f64 = 9.0;
+const PATIENCE: Duration = Duration::from_secs(6);
+/// Seconds a player stays behind the last piece, when they are there. It is what it has to play
+/// while the provider is late.
+const CUSHION: f64 = 20.0;
 /// Failures in a row after which the channel is given up.
 const MOST_FAILURES: u32 = 4;
 
 struct Viewer {
     ip: Option<IpAddr>,
     seen: Instant,
+    /// Already got a playlist.
+    has_begun: bool,
 }
 
 pub struct Session {
@@ -49,6 +58,8 @@ pub struct Session {
     started: Instant,
     seen: Mutex<Instant>,
     viewers: Mutex<HashMap<String, Viewer>>,
+    /// Seconds of the longest piece.
+    longest: Mutex<f64>,
     /// Addresses found in the playlists of the provider, by the name FFmpeg knows them by.
     addresses: Mutex<HashMap<String, (Url, Instant)>>,
     /// Where the provider sent us after its redirections.
@@ -65,8 +76,20 @@ impl Session {
         let now = Instant::now();
         *self.seen.lock().unwrap() = now;
         if let Some((id, ip)) = viewer {
-            self.viewers.lock().unwrap().insert(id.to_string(), Viewer { ip, seen: now });
+            let mut viewers = self.viewers.lock().unwrap();
+            let viewer = viewers.entry(id.to_string()).or_insert(Viewer { ip, seen: now, has_begun: false });
+            (viewer.ip, viewer.seen) = (ip, now);
         }
+    }
+
+    /// Whether this is the first playlist of a viewer.
+    fn begins(&self, viewer: &str) -> bool {
+        self.viewers.lock().unwrap().get_mut(viewer).is_some_and(|v| !std::mem::replace(&mut v.has_begun, true))
+    }
+
+    /// How long without a request means that a player is gone.
+    fn gone(&self) -> Duration {
+        GONE.max(Duration::from_secs_f64(*self.longest.lock().unwrap() * 3.0))
     }
 
     fn idle(&self) -> Duration {
@@ -74,9 +97,10 @@ impl Session {
     }
 
     fn watching(&self) -> Vec<(String, Option<IpAddr>)> {
+        let gone = self.gone();
         let mut viewers = self.viewers.lock().unwrap();
-        viewers.retain(|_, v| v.seen.elapsed() < KEEP);
-        viewers.iter().filter(|(_, v)| v.seen.elapsed() < VIEWER_GONE).map(|(id, v)| (id.clone(), v.ip)).collect()
+        viewers.retain(|_, v| v.seen.elapsed() < gone);
+        viewers.iter().map(|(id, v)| (id.clone(), v.ip)).collect()
     }
 
     fn stop(&self) {
@@ -269,9 +293,9 @@ impl Live {
             }
         }
         loop {
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
             let live = &state.iptv.live;
-            for session in live.running().iter().filter(|s| s.idle() > KEEP) {
+            for session in live.running().iter().filter(|s| s.idle() > s.gone()) {
                 live.close(session);
             }
             live.sessions.lock().unwrap().retain(|_, s| !s.is_over());
@@ -294,7 +318,7 @@ type Refusal = (StatusCode, String);
 async fn open(state: &AppState, channel: &str, viewer: &str, ip: Option<IpAddr>) -> Result<Arc<Session>, Refusal> {
     let iptv = &state.iptv;
     let live = &iptv.live;
-    let deadline = Instant::now() + VIEWER_GONE + Duration::from_secs(3);
+    let deadline = Instant::now() + GONE + Duration::from_secs(3);
     loop {
         if live.sent_away.lock().unwrap().contains_key(viewer) {
             return Err((StatusCode::GONE, "este leitor abriu outro canal".into()));
@@ -337,6 +361,7 @@ async fn open(state: &AppState, channel: &str, viewer: &str, ip: Option<IpAddr>)
                 started: Instant::now(),
                 seen: Mutex::new(Instant::now()),
                 viewers: Mutex::default(),
+                longest: Mutex::default(),
                 addresses: Mutex::default(),
                 landed: Mutex::default(),
                 is_over: AtomicBool::new(false),
@@ -394,7 +419,7 @@ fn keep_running(session: &Arc<Session>, prefix: &'static str, args: impl Fn(u32)
 fn forget_old_pieces(dir: &Path) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        if age.is_some_and(|a| a > Duration::from_secs(90)) {
+        if age.is_some_and(|a| a > Duration::from_secs(150)) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -405,7 +430,7 @@ async fn run_ffmpeg(dir: &Path, prefix: &str, args: Vec<String>) -> String {
     let mut command = tokio::process::Command::new("ffmpeg");
     command.args(["-nostdin", "-hide_banner", "-loglevel", "error"]).args(args);
     // The number of the first piece comes from the clock, so that it still grows after a restart.
-    command.args(["-f", "hls", "-hls_time", "2", "-hls_list_size", "15", "-hls_delete_threshold", "5"]);
+    command.args(["-f", "hls", "-hls_time", "2", "-hls_list_size", "30", "-hls_delete_threshold", "5"]);
     command.args(["-hls_flags", "delete_segments+omit_endlist+temp_file+discont_start", "-hls_start_number_source", "epoch"]);
     command.arg("-hls_segment_filename").arg(format!("{prefix}%d.ts")).arg(playlist_file(prefix));
     command.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -430,17 +455,24 @@ fn playlist_file(prefix: &str) -> &'static str {
     if prefix.is_empty() { "index.m3u8" } else { "web.m3u8" }
 }
 
-/// The playlist once it has enough to begin playing.
-async fn ready(session: &Session, prefix: &str) -> Result<String, Refusal> {
+/// How long each piece is, in seconds.
+fn lengths(playlist: &str) -> Vec<f64> {
+    let lines = playlist.lines().filter_map(|l| l.strip_prefix("#EXTINF:"));
+    lines.map(|l| l.trim_end_matches(',').parse().unwrap_or(0.0)).collect()
+}
+
+/// The playlist once `is_enough` says so, from the pieces it has and the time since the first one.
+async fn ready(session: &Session, prefix: &str, is_enough: impl Fn(&[f64], Duration) -> bool) -> Result<String, Refusal> {
     let (deadline, mut first) = (Instant::now() + FIRST_PIECES, None);
     loop {
         if session.is_over() {
             return Err((StatusCode::BAD_GATEWAY, session.problem()));
         }
         if let Ok(playlist) = tokio::fs::read_to_string(session.dir.join(playlist_file(prefix))).await {
-            let pieces = playlist.matches("#EXTINF").count();
             let since = *first.get_or_insert_with(Instant::now);
-            if pieces >= 2 || (pieces == 1 && since.elapsed() > Duration::from_secs(3)) {
+            let lengths = lengths(&playlist);
+            *session.longest.lock().unwrap() = lengths.iter().copied().fold(0.0, f64::max);
+            if is_enough(&lengths, since.elapsed()) {
                 return Ok(playlist);
             }
         }
@@ -449,6 +481,56 @@ async fn ready(session: &Session, prefix: &str) -> Result<String, Refusal> {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+fn can_begin(pieces: &[f64], waited: Duration) -> bool {
+    (pieces.len() >= 3 && pieces.iter().sum::<f64>() >= HEAD_START) || (!pieces.is_empty() && waited > PATIENCE)
+}
+
+/// The first playlist of a player: without the last pieces, so that it begins `CUSHION` seconds
+/// late. The next playlist has them all, and the player keeps that time in hand from then on.
+fn first_playlist(playlist: &str) -> String {
+    let lengths = lengths(playlist);
+    let mut held = 0.0;
+    let begin = lengths.iter().rposition(|l| { held += l; held >= CUSHION }).unwrap_or(0);
+    // Players begin at the third piece from the end.
+    let end = begin + 3;
+    if end >= lengths.len() {
+        return playlist.to_string();
+    }
+    let (mut out, mut piece) = (String::new(), 0);
+    for line in playlist.lines() {
+        if piece == end {
+            break;
+        }
+        // A player that wants to be later than this may not go so far back that the pieces are gone.
+        let is_old = piece < begin && !playlist.contains("#EXT-X-DISCONTINUITY\n");
+        if let Some(number) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:").filter(|_| !playlist.contains("#EXT-X-DISCONTINUITY\n")) {
+            let number = number.trim().parse::<u64>().unwrap_or(0) + begin as u64;
+            out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{number}\n"));
+        } else if !(is_old && (line.starts_with("#EXTINF") || !line.starts_with('#'))) {
+            out.push_str(line);
+            out.push('\n');
+        }
+        piece += !line.starts_with('#') as usize;
+    }
+    out
+}
+
+/// Whether a piece has interlaced pictures. Chrome stops with an error in most channels like that.
+async fn is_interlaced(piece: &Path) -> bool {
+    let mut command = tokio::process::Command::new("ffmpeg");
+    command.args(["-nostdin", "-hide_banner", "-i"]).arg(piece).stdin(Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // no console window
+    let Ok(output) = command.output().await else { return false };
+    says_interlaced(&String::from_utf8_lossy(&output.stderr))
+}
+
+/// "Video: h264 (High), yuv420p(tv, bt709, top first), 1920x1080".
+fn says_interlaced(text: &str) -> bool {
+    let video = text.lines().find(|l| l.contains("Video: ")).unwrap_or_default();
+    ["top first", "bottom first", "top coded first", "bottom coded first"].iter().any(|order| video.contains(order))
 }
 
 /// What a browser can show without recoding: the picture and the sound.
@@ -464,9 +546,24 @@ fn browser_shows(probe: &ProbeResult) -> (bool, bool) {
     (picture, sound)
 }
 
-fn recode_args(input: String, picture: bool, sound: bool, encoder: &HwAccelConfig) -> Vec<String> {
-    let mut args = strings(&["-fflags", "+genpts+discardcorrupt", "-live_start_index", "0", "-i"]);
-    args.push(input);
+/// Everything on the graphics card, only the encoding there, or nothing.
+#[derive(Clone, Copy, PartialEq)]
+enum Card {
+    All,
+    Encoder,
+    Nothing,
+}
+
+fn recode_args(input: String, picture: bool, sound: bool, encoder: &HwAccelConfig, card: Card) -> Vec<String> {
+    let mut args = strings(&["-fflags", "+genpts+discardcorrupt", "-live_start_index", "0"]);
+    let is_vaapi = encoder.encoder.ends_with("_vaapi");
+    if !picture && card == Card::All {
+        match &encoder.device {
+            Some(device) if is_vaapi => args.extend(strings(&["-hwaccel", "vaapi", "-hwaccel_device", device, "-hwaccel_output_format", "vaapi"])),
+            _ => args.extend(strings(&["-hwaccel", "auto"])),
+        }
+    }
+    args.extend(["-i".to_string(), input]);
     args.extend(strings(&["-map", "0:v:0?", "-map", "0:a:0?"]));
     if picture {
         args.extend(strings(&["-c:v", "copy"]));
@@ -474,9 +571,14 @@ fn recode_args(input: String, picture: bool, sound: bool, encoder: &HwAccelConfi
         args.extend(["-c:v".to_string(), encoder.encoder.clone()]);
         args.extend(encoder.extra_args.iter().cloned());
         // Television is often interlaced; a browser does not put the two halves together.
-        let size = "yadif=deint=interlaced,scale=w='min(1920,iw)':h=-2:flags=fast_bilinear";
-        let format = if encoder.encoder.ends_with("_vaapi") { "format=nv12,hwupload" } else { "format=yuv420p" };
-        args.extend(["-vf".to_string(), format!("{size},{format}")]);
+        let filter = if is_vaapi && card == Card::All {
+            // Pictures the card could not decode come from memory, and go to it here.
+            "format=nv12|vaapi,hwupload,deinterlace_vaapi=rate=field:auto=1,scale_vaapi=w='min(1920,iw)':h=-2:format=nv12".to_string()
+        } else {
+            let format = if is_vaapi { "format=nv12,hwupload" } else { "format=yuv420p" };
+            format!("yadif=deint=interlaced,scale=w='min(1920,iw)':h=-2:flags=fast_bilinear,{format}")
+        };
+        args.extend(["-vf".to_string(), filter]);
         if ["_nvenc", "_qsv"].iter().any(|e| encoder.encoder.ends_with(e)) {
             args.extend(strings(&["-forced-idr", "1"]));
         }
@@ -492,22 +594,25 @@ async fn browser_version(state: &AppState, session: &Arc<Session>) -> Result<&'s
     let recoded = session
         .recoded
         .get_or_try_init(|| async {
-            let playlist = ready(session, "").await?;
+            let playlist = ready(session, "", |pieces, waited| pieces.len() >= 2 || (pieces.len() == 1 && waited > Duration::from_secs(3))).await?;
             let piece = playlist.lines().rfind(|l| l.ends_with(".ts")).unwrap_or_default();
-            let probe = HlsEngine::probe_video(&session.dir.join(piece).to_string_lossy())
+            let piece = session.dir.join(piece);
+            let probe = HlsEngine::probe_video(&piece.to_string_lossy())
                 .await
                 .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "o servidor não conseguiu ler o canal".to_string()))?;
-            let (picture, sound) = browser_shows(&probe);
+            let (mut picture, sound) = browser_shows(&probe);
+            picture = picture && !is_interlaced(&piece).await;
             if picture && sound {
                 return Ok::<bool, Refusal>(false);
             }
             let encoder = if picture { HwAccelConfig::software() } else { encoder(state).await };
             tracing::info!(channel = %session.channel.id, copies_picture = picture, copies_sound = sound, encoder = encoder.name(), "iptv: version for the browser");
             let input = format!("http://{}/iptv/up/{}/{}/index.m3u8", state.http_addr, state.iptv.live.secret, session.channel.id);
-            // An encoder of the graphics card that fails is not tried again.
-            keep_running(session, "w", move |failures| {
-                let software = HwAccelConfig::software();
-                recode_args(input.clone(), picture, sound, if failures > 0 { &software } else { &encoder })
+            // The processor only does what the graphics card failed to do.
+            keep_running(session, "w", move |failures| match failures {
+                0 => recode_args(input.clone(), picture, sound, &encoder, Card::All),
+                1 => recode_args(input.clone(), picture, sound, &encoder, Card::Encoder),
+                _ => recode_args(input.clone(), picture, sound, &HwAccelConfig::software(), Card::Nothing),
             });
             Ok(true)
         })
@@ -532,6 +637,22 @@ pub fn entry(folder: &str, file: &str) -> Response {
     ([(header::CONTENT_TYPE, PLAYLIST), (header::CACHE_CONTROL, "no-store")], playlist).into_response()
 }
 
+/// Seconds of silence with a text, for a channel that does not open: every player shows it, while an
+/// error looks different in each one.
+fn notice(status: StatusCode) -> String {
+    let name = if status == StatusCode::SERVICE_UNAVAILABLE { "busy" } else { "offline" };
+    format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:12\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:12.0,\n{name}.ts\n#EXT-X-ENDLIST\n")
+}
+
+fn notice_piece(file: &str) -> Option<Response> {
+    let bytes: &'static [u8] = match file {
+        "busy.ts" => include_bytes!("notices/busy.ts"),
+        "offline.ts" => include_bytes!("notices/offline.ts"),
+        _ => return None,
+    };
+    Some(([(header::CONTENT_TYPE, "video/mp2t")], bytes).into_response())
+}
+
 /// `index.m3u8`, `web.m3u8` or a piece of one of them.
 pub async fn file(state: AppState, channel: String, viewer: String, file: String, ip: Option<IpAddr>) -> Response {
     if file.ends_with(".m3u8") {
@@ -539,6 +660,9 @@ pub async fn file(state: AppState, channel: String, viewer: String, file: String
             return StatusCode::NOT_FOUND.into_response();
         }
         return playlist(state, channel, viewer, file == "web.m3u8", ip).await;
+    }
+    if let Some(notice) = notice_piece(&file) {
+        return notice;
     }
     let Some(session) = state.iptv.live.session(&channel).filter(|_| is_piece(&file)) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -562,9 +686,28 @@ async fn piece(session: &Session, file: &str) -> Response {
 async fn playlist(state: AppState, channel: String, viewer: String, for_browser: bool, ip: Option<IpAddr>) -> Response {
     let headers = [(header::CONTENT_TYPE, PLAYLIST), (header::CACHE_CONTROL, "no-store")];
     let mut work = Box::pin(async move {
-        let session = open(&state, &channel, &viewer, ip).await?;
-        let version = if for_browser { browser_version(&state, &session).await? } else { "" };
-        ready(&session, version).await
+        let opened = async {
+            let session = open(&state, &channel, &viewer, ip).await?;
+            let mut playlist = pin!(async {
+                let version = if for_browser { browser_version(&state, &session).await? } else { "" };
+                ready(&session, version, can_begin).await
+            });
+            // Who waits for the channel to open is there too.
+            let playlist = loop {
+                match tokio::time::timeout(Duration::from_secs(2), &mut playlist).await {
+                    Ok(done) => break done?,
+                    Err(_) => session.touch(Some((&viewer, ip))),
+                }
+            };
+            Ok::<_, Refusal>(if session.begins(&viewer) { first_playlist(&playlist) } else { playlist })
+        };
+        match opened.await {
+            Err((status, reason)) if status.is_server_error() => {
+                tracing::warn!(channel, reason, "iptv: the channel did not open");
+                Ok(notice(status))
+            }
+            other => other,
+        }
     });
     // A channel already running answers at once, and so does most of what can go wrong.
     if let Ok(done) = tokio::time::timeout(Duration::from_millis(1500), &mut work).await {
@@ -583,10 +726,7 @@ async fn playlist(state: AppState, channel: String, viewer: String, for_browser:
         match tokio::time::timeout(Duration::from_secs(1), &mut work).await {
             Err(_) => Some((Ok(Bytes::from_static(b"# opening\n")), (Some(work), false))),
             Ok(Ok(playlist)) => Some((Ok(Bytes::from(playlist.replacen("#EXTM3U\n", "", 1))), (None, false))),
-            Ok(Err((_, reason))) => {
-                tracing::warn!(reason, "iptv: the channel did not open");
-                Some((Err(std::io::Error::other(reason)), (None, false)))
-            }
+            Ok(Err((_, reason))) => Some((Err(std::io::Error::other(reason)), (None, false))),
         }
     });
     (headers, Body::from_stream(body)).into_response()
@@ -713,6 +853,7 @@ mod tests {
             started: Instant::now(),
             seen: Mutex::new(Instant::now()),
             viewers: Mutex::default(),
+            longest: Mutex::default(),
             addresses: Mutex::default(),
             landed: Mutex::default(),
             is_over: AtomicBool::new(false),
@@ -784,6 +925,32 @@ mod tests {
         assert_eq!(probe("h264", "mp2", 2), (true, false));
         assert_eq!(probe("hevc", "ac3", 2), (false, false));
         assert_eq!(probe("mpeg2video", "aac", 2), (false, true));
+    }
+
+    #[test]
+    fn a_player_begins_with_time_in_hand() {
+        let playlist = |pieces: usize, first: &str| {
+            let pieces: String = (0..pieces).map(|n| format!("#EXTINF:2.000000,\n{}.ts\n", 100 + n)).collect();
+            format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:100\n{first}{pieces}")
+        };
+        let names = |p: &str| p.lines().filter(|l| !l.starts_with('#')).map(str::to_string).collect::<Vec<_>>();
+        // Twenty seconds behind the last of thirty pieces, at the third from the end of what it sees.
+        let long = first_playlist(&playlist(30, ""));
+        assert_eq!(names(&long), ["120.ts", "121.ts", "122.ts"]);
+        assert!(long.contains("#EXT-X-MEDIA-SEQUENCE:120\n") && long.matches("#EXTINF").count() == 3);
+        let new = first_playlist(&playlist(6, "#EXT-X-DISCONTINUITY\n"));
+        assert_eq!(names(&new), ["100.ts", "101.ts", "102.ts"]);
+        assert!(new.contains("#EXT-X-MEDIA-SEQUENCE:100\n#EXT-X-DISCONTINUITY\n"));
+        assert_eq!(first_playlist(&playlist(2, "")), playlist(2, ""));
+        assert!(can_begin(&[4.0, 4.0, 4.0], Duration::ZERO) && !can_begin(&[2.0, 2.0, 2.0], Duration::ZERO));
+        assert!(can_begin(&[2.0], Duration::from_secs(7)) && !can_begin(&[], Duration::from_secs(7)));
+    }
+
+    #[test]
+    fn knows_an_interlaced_picture() {
+        let said = |v: &str| format!("Input #0, mpegts\n  Stream #0:0[0x100]: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p({v}), 1920x1080, 25 fps\n");
+        assert!(says_interlaced(&said("tv, bt709, top first")) && says_interlaced(&said("bottom coded first (swapped)")));
+        assert!(!says_interlaced(&said("tv, bt709, progressive")) && !says_interlaced(""));
     }
 
     #[test]

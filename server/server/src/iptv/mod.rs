@@ -417,33 +417,45 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
 
 /// The add-on exists once there is a list, so a server without one shows nothing in the players.
 async fn manifest(State(state): State<AppState>) -> Response {
-    if state.iptv.config.read().await.sources.is_empty() {
+    let lists: Vec<(String, String)> = state.iptv.config.read().await.sources.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
+    if lists.is_empty() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let mut groups: Vec<String> = Vec::new();
-    for channel in state.iptv.shown().await {
-        let group = group_of(&channel);
-        if !groups.iter().any(|g| g == group) && groups.len() < MOST_GROUPS {
-            groups.push(group.to_string());
-        }
-    }
-    let genre = json!({ "name": "genre", "isRequired": false, "options": groups });
-    let skip = json!({ "name": "skip", "isRequired": false });
+    let channels = state.iptv.shown().await;
+    let mut catalogs: Vec<Value> = lists
+        .iter()
+        .map(|(id, name)| {
+            let mut extra = vec![json!({ "name": "search", "isRequired": false }), json!({ "name": "skip", "isRequired": false })];
+            extra.extend(genre(channels.iter().filter(|c| c.source == *id)));
+            json!({ "type": "tv", "id": format!("{CATALOG}-{id}"), "name": name, "extra": extra })
+        })
+        .collect();
+    let mut extra = vec![json!({ "name": "date", "isRequired": true }), json!({ "name": "skip", "isRequired": false })];
+    extra.extend(genre(channels.iter()));
+    catalogs.push(json!({ "type": "tv", "id": GUIDE, "name": "Guia IPTV", "extra": extra }));
     Json(json!({
         "id": "org.stremio.nativo.iptv",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "name": "IPTV",
-        "description": "Canais de televisão da lista deste servidor, com guia de programas.",
+        "description": "Canais de televisão das listas deste servidor, com guia de programas.",
         "resources": ["catalog", "meta", "stream"],
         "types": ["tv"],
         "idPrefixes": [ID_PREFIX],
-        "catalogs": [
-            { "type": "tv", "id": CATALOG, "name": "IPTV", "extra": [genre, { "name": "search", "isRequired": false }, skip] },
-            { "type": "tv", "id": GUIDE, "name": "Guia IPTV", "extra": [{ "name": "date", "isRequired": true }, genre, skip] }
-        ],
+        "catalogs": catalogs,
         "behaviorHints": { "configurable": false, "epgProvider": true }
     }))
     .into_response()
+}
+
+/// The choice of group, for channels that have them.
+fn genre<'a>(channels: impl Iterator<Item = &'a Channel>) -> Option<Value> {
+    let mut groups: Vec<&str> = Vec::new();
+    for group in channels.map(group_of) {
+        if !groups.contains(&group) && groups.len() < MOST_GROUPS {
+            groups.push(group);
+        }
+    }
+    (!groups.is_empty() && groups != [NO_GROUP]).then(|| json!({ "name": "genre", "isRequired": false, "options": groups }))
 }
 
 /// The last part of the address of a catalog: "genre=...&skip=100.json".
@@ -494,7 +506,9 @@ async fn catalog(State(state): State<AppState>, Path(path): Path<Vec<(String, St
     let (is_guide, now) = (id == GUIDE, Utc::now());
     let day = extras.get("date").and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
     // Players that do not know guides ask for it as a list of channels, which they already have.
-    if !(id == CATALOG || is_guide && day.is_some()) {
+    // Without the list, it is all of them: that is how it was in a manifest a player may still have.
+    let list = id.strip_prefix(CATALOG).and_then(|l| l.strip_prefix('-')).filter(|_| !is_guide);
+    if !(id == CATALOG || list.is_some() || is_guide && day.is_some()) {
         return Json(json!({ "metas": [] }));
     }
     let skip = extras.get("skip").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -502,7 +516,7 @@ async fn catalog(State(state): State<AppState>, Path(path): Path<Vec<(String, St
     let base = crate::myplaylist::request_base(&headers, &uri);
     let offset = utc_offset(&state).await;
     let channels = state.iptv.shown().await.into_iter().filter(|c| {
-        extras.get("genre").is_none_or(|g| g == group_of(c)) && wanted.as_ref().is_none_or(|w| w.split_whitespace().all(|w| c.name.to_lowercase().contains(w)))
+        list.is_none_or(|l| l == c.source) && extras.get("genre").is_none_or(|g| g == group_of(c)) && wanted.as_ref().is_none_or(|w| w.split_whitespace().all(|w| c.name.to_lowercase().contains(w)))
     });
     let mut metas = Vec::new();
     for channel in channels.skip(skip).take(PAGE) {
