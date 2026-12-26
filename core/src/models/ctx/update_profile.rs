@@ -4,7 +4,7 @@ use enclose::enclose;
 use futures::{future, FutureExt, TryFutureExt};
 use url::Url;
 
-use crate::models::streaming_server::SERVER_ADDON_MANIFEST_PATHS;
+use crate::models::streaming_server::is_server_addon_url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -776,12 +776,7 @@ pub fn update_profile<E: Env + 'static>(
 }
 
 fn is_server_addon(addon: &Descriptor) -> bool {
-    SERVER_ADDON_MANIFEST_PATHS.iter().any(|path| {
-        addon
-            .transport_url
-            .path()
-            .ends_with(&format!("/{}", path.join("/")))
-    })
+    is_server_addon_url(&addon.transport_url)
 }
 
 fn can_manage_addons(profile: &Profile) -> bool {
@@ -805,10 +800,7 @@ fn is_device_server_addon(transport_url: &Url) -> bool {
         Some(url::Host::Domain(domain)) => domain == "localhost",
         None => false,
     };
-    is_loopback
-        && SERVER_ADDON_MANIFEST_PATHS
-            .iter()
-            .any(|path| transport_url.path().ends_with(&format!("/{}", path.join("/"))))
+    is_loopback && is_server_addon_url(transport_url)
 }
 
 fn push_addons_to_api<E: Env + 'static>(addons: Vec<Descriptor>, auth_key: &AuthKey) -> Effect {

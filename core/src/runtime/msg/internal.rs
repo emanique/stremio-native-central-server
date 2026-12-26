@@ -147,7 +147,9 @@ pub enum Internal {
     LinkDataResult(String, Result<LinkDataResponse, LinkError>),
     /// Result for loading streaming server settings.
     StreamingServerSettingsResult(Url, Result<SettingsResponse, EnvError>),
-    /// Result for fetching the add-on that the streaming server itself provides (MyPlaylist).
+    /// The paths of the add-ons that the streaming server says it has.
+    StreamingServerAddonsResult(Url, Result<Vec<String>, EnvError>),
+    /// Result for fetching an add-on that the streaming server itself provides (MyPlaylist).
     /// The first value is the add-on's transport url.
     StreamingServerAddonResult(Url, Result<Manifest, EnvError>),
     /// Result for loading streaming server base url.

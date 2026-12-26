@@ -186,7 +186,8 @@ impl Env for TestEnv {
 
 pub fn default_fetch_handler(request: Request) -> TryEnvFuture<Box<dyn Any + Send>> {
     // Every streaming server is asked for its own add-on; test servers don't have one.
-    if request.url.ends_with("/myplaylist/manifest.json")
+    if request.url.ends_with("/server-addons.json")
+        || request.url.ends_with("/myplaylist/manifest.json")
         || request.url.ends_with("/central-subtitles/manifest.json")
         || request.url.ends_with("/iptv/manifest.json")
     {

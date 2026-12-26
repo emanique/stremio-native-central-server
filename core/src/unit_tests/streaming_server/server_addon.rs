@@ -7,7 +7,7 @@ use url::Url;
 use crate::{
     models::{
         ctx::Ctx,
-        streaming_server::{PlaybackDevice, StreamingServer},
+        streaming_server::{is_server_addon_url, PlaybackDevice, ServerAddons, StreamingServer},
     },
     runtime::{
         msg::{Action, ActionCtx, ActionStreamingServer},
@@ -93,7 +93,14 @@ fn fetch_handler(request: Request) -> TryEnvFuture<Box<dyn Any + Send>> {
 }
 
 fn reload_with_addons(addons: Vec<Descriptor>) -> Vec<Descriptor> {
-    *FETCH_HANDLER.write().unwrap() = Box::new(fetch_handler);
+    reload_with(fetch_handler, addons)
+}
+
+fn reload_with(
+    handler: impl Fn(Request) -> TryEnvFuture<Box<dyn Any + Send>> + Send + Sync + 'static,
+    addons: Vec<Descriptor>,
+) -> Vec<Descriptor> {
+    *FETCH_HANDLER.write().unwrap() = Box::new(handler);
     let profile = Profile {
         addons,
         ..Default::default()
@@ -341,4 +348,56 @@ fn switching_profile_keeps_the_add_ons_of_the_profile() {
         expected,
         "on this device"
     );
+}
+
+#[test]
+fn a_new_add_on_of_the_server_is_installed_from_its_list() {
+    let _env_mutex = TestEnv::reset().expect("Should have exclusive lock to TestEnv");
+    let new_addon = format!("{STREAMING_SERVER_URL}/server-addons/radio/manifest.json");
+    let handler = {
+        let new_addon = new_addon.to_owned();
+        move |request: Request| {
+            if request.url == format!("{STREAMING_SERVER_URL}/server-addons.json") {
+                future::ok(Box::new(ServerAddons {
+                    paths: [
+                        "myplaylist/manifest.json",
+                        "server-addons/radio/manifest.json",
+                        "https://elsewhere.example/server-addons/x/manifest.json",
+                        "settings",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec(),
+                }) as Box<dyn Any + Send>)
+                .boxed_env()
+            } else if request.url == new_addon {
+                future::ok(Box::new(Manifest {
+                    id: "org.example.radio".to_owned(),
+                    ..addon_fixture(&new_addon).manifest
+                }) as Box<dyn Any + Send>)
+                .boxed_env()
+            } else {
+                fetch_handler(request)
+            }
+        }
+    };
+    let addons = reload_with(handler, vec![]);
+    assert_eq!(
+        addons
+            .iter()
+            .map(|addon| addon.transport_url.as_str())
+            .collect::<Vec<_>>(),
+        vec![SERVER_ADDON_URL, new_addon.as_str()],
+        "the ones in the list, and nothing that is not an add-on of this server"
+    );
+}
+
+#[test]
+fn the_add_ons_of_a_server_are_known_by_their_place() {
+    let is = |url: &str| is_server_addon_url(&Url::parse(url).unwrap());
+    assert!(is(SERVER_ADDON_URL));
+    assert!(is("https://a.example:12470/iptv/manifest.json"));
+    assert!(is("https://a.example:12470/server-addons/radio/manifest.json"));
+    assert!(!is("https://a.example/radio/manifest.json"));
+    assert!(!is("https://a.example/myiptv/manifest.json"));
+    assert!(!is("https://a.example/server-addons/manifest.json"));
 }

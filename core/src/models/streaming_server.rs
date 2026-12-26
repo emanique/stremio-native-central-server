@@ -57,6 +57,9 @@ pub struct StreamingServer {
     pub cache_root_update: Option<Loadable<String, EnvError>>,
     #[serde(skip)]
     pub cache_root_update_generation: u64,
+    /// Where the add-ons of the server are, once it is known which ones it has.
+    #[serde(skip)]
+    server_addons: Vec<Url>,
     pub base_url: Option<Url>,
     pub remote_url: Option<Url>,
     pub playback_devices: Loadable<Vec<PlaybackDevice>, EnvError>,
@@ -95,6 +98,7 @@ impl StreamingServer {
                 settings_update_generation: 0,
                 cache_root_update: None,
                 cache_root_update_generation: 0,
+                server_addons: vec![],
                 base_url: None,
                 remote_url: None,
                 playback_devices: Loadable::Loading,
@@ -478,25 +482,34 @@ impl<E: Env + 'static> UpdateWithCtx<E> for StreamingServer {
             // Another account or profile brings its own add-ons: the ones of the server are given
             // to it too, so that what the server has is seen by everyone who uses it.
             Msg::Internal(Internal::ProfileChanged) if self.settings.is_ready() => Effects::many(
-                SERVER_ADDON_MANIFEST_PATHS
+                self.server_addons
                     .iter()
-                    .filter(|path| {
-                        let transport_url = join_path(&self.selected.transport_url, **path)
-                            .expect("url builder failed");
-                        !ctx.profile
-                            .addons
-                            .iter()
-                            .any(|addon| addon.transport_url == transport_url)
-                    })
-                    .map(|path| get_server_addon::<E>(&self.selected.transport_url, *path))
+                    .filter(|url| !ctx.profile.addons.iter().any(|a| a.transport_url == **url))
+                    .map(|url| get_server_addon::<E>(url.to_owned()))
                     .collect(),
             )
             .unchanged(),
+            Msg::Internal(Internal::StreamingServerAddonsResult(url, result))
+                if self.selected.transport_url == *url =>
+            {
+                self.server_addons = match result {
+                    Ok(paths) => server_addon_urls(url, paths),
+                    Err(_) => server_addon_urls(url, &KNOWN_SERVER_ADDONS),
+                };
+                Effects::many(
+                    self.server_addons
+                        .iter()
+                        .map(|url| get_server_addon::<E>(url.to_owned()))
+                        .collect(),
+                )
+                .unchanged()
+            }
             Msg::Internal(Internal::StreamingServerSettingsResult(url, result))
                 if self.selected.transport_url == *url && self.settings.is_loading() =>
             {
                 match result {
                     Ok(settings) => {
+                        self.server_addons.clear();
                         let settings_effects = eq_update(
                             &mut self.settings,
                             Loadable::Ready(settings.values.to_owned()),
@@ -515,15 +528,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for StreamingServer {
                             .join(settings_options_effects)
                             .join(base_url_effects)
                             .join(remote_url_effects)
-                            .join(
-                                Effects::many(
-                                    SERVER_ADDON_MANIFEST_PATHS
-                                        .iter()
-                                        .map(|path| get_server_addon::<E>(url, *path))
-                                        .collect(),
-                                )
-                                .unchanged(),
-                            )
+                            .join(Effects::one(get_server_addons::<E>(url)).unchanged())
                     }
                     Err(error) => {
                         let base_url_effects = eq_update(&mut self.base_url, None);
@@ -708,20 +713,69 @@ impl<E: Env + 'static> UpdateWithCtx<E> for StreamingServer {
     }
 }
 
-/// Path, relative to the streaming server url, of the add-on the server provides.
-pub const SERVER_ADDON_MANIFEST_PATH: [&str; 2] = ["myplaylist", "manifest.json"];
-
-/// Every add-on the streaming server provides: MyPlaylist, Central Subtitle and IPTV.
-pub const SERVER_ADDON_MANIFEST_PATHS: [[&str; 2]; 3] = [
-    SERVER_ADDON_MANIFEST_PATH,
-    ["central-subtitles", "manifest.json"],
-    ["iptv", "manifest.json"],
+/// Add-ons of the servers that do not say which ones they have: MyPlaylist, Central Subtitle and
+/// IPTV.
+const KNOWN_SERVER_ADDONS: [&str; 3] = [
+    "myplaylist/manifest.json",
+    "central-subtitles/manifest.json",
+    "iptv/manifest.json",
 ];
 
-/// Fetch the manifest of the add-on served by the streaming server, if it has one.
-/// Servers without it answer with an error, which is ignored.
-fn get_server_addon<E: Env + 'static>(url: &Url, path: [&str; 2]) -> Effect {
-    let transport_url = join_path(url, path).expect("url builder failed");
+/// Whether an add-on is one that a streaming server provides: one of the known ones, or any at
+/// `server-addons/<name>/manifest.json`, the place of the ones made from now on. A server can so
+/// have a new add-on without a new version of the players.
+pub fn is_server_addon_url(transport_url: &Url) -> bool {
+    let path = transport_url.path();
+    let is_known = KNOWN_SERVER_ADDONS.iter().any(|known| {
+        path.strip_suffix(known)
+            .is_some_and(|before| before.ends_with('/'))
+    });
+    let mut segments = path.rsplit('/');
+    is_known
+        || (segments.next() == Some("manifest.json")
+            && segments.next().is_some_and(|name| !name.is_empty())
+            && segments.next() == Some("server-addons"))
+}
+
+fn server_addon_urls(server: &Url, paths: &[impl AsRef<str>]) -> Vec<Url> {
+    paths
+        .iter()
+        .map(|path| path.as_ref().trim_start_matches('/'))
+        .filter(|path| !path.contains("//"))
+        .filter_map(|path| join_path(server, path.split('/')))
+        .filter(|url| url.origin() == server.origin() && is_server_addon_url(url))
+        .collect()
+}
+
+/// The add-ons that a streaming server says it has, as paths relative to its url.
+#[derive(serde::Deserialize)]
+pub(crate) struct ServerAddons {
+    pub paths: Vec<String>,
+}
+
+/// Ask the streaming server which add-ons it has.
+fn get_server_addons<E: Env + 'static>(url: &Url) -> Effect {
+    let endpoint = join_path(url, ["server-addons.json"]).expect("url builder failed");
+    let request = Request::get(endpoint.as_str())
+        .body(())
+        .expect("request builder failed");
+    let url = url.to_owned();
+    EffectFuture::Concurrent(
+        E::fetch::<_, ServerAddons>(request)
+            .map(move |result| {
+                Msg::Internal(Internal::StreamingServerAddonsResult(
+                    url,
+                    result.map(|addons| addons.paths),
+                ))
+            })
+            .boxed_env(),
+    )
+    .into()
+}
+
+/// Fetch the manifest of an add-on of the streaming server. An error means that it does not have
+/// it, and is ignored.
+fn get_server_addon<E: Env + 'static>(transport_url: Url) -> Effect {
     let request = Request::get(transport_url.as_str())
         .body(())
         .expect("request builder failed");

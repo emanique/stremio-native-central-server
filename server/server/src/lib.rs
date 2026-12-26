@@ -62,6 +62,7 @@ mod myplaylist;
 mod resume;
 mod package_update;
 mod routes;
+mod server_addons;
 mod ssdp;
 mod state;
 mod tui;
@@ -846,6 +847,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/tgz", routes::archive::router())
         .nest("/nzb", routes::nzb::router())
         .nest("/local-addon", local_addon::get_router())
+        .route("/server-addons.json", get(server_addons::list))
         .nest("/myplaylist", myplaylist::get_router())
         .nest("/iptv", iptv::router(&state))
         .nest("/cache", cache_admin::get_router().merge(central_subs::cache_routes()))
